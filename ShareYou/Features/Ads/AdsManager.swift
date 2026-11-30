@@ -77,6 +77,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// UMP consent first (shows Google's form only where required, e.g. EEA/UK), then the Mobile Ads SDK.
     func gatherConsentAndStart() async {
+        logAdConfigOnce()
         let params = RequestParameters()
         #if DEBUG
         let debug = DebugSettings()
@@ -84,39 +85,88 @@ final class AdsManager: NSObject, ObservableObject {
         // debug.geography = .EEA
         params.debugSettings = debug
         #endif
+        var consentError: String?
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: params)
-            try await ConsentForm.loadAndPresentIfRequired(from: UIHelpers.topViewController())
+            // Present only when we have a window; nil VC would fail the whole consent flow.
+            if let vc = UIHelpers.topViewController() {
+                try await ConsentForm.loadAndPresentIfRequired(from: vc)
+            } else {
+                Log.d("Consent: no top VC yet — skipping form, continuing with canRequestAds")
+            }
         } catch {
+            consentError = error.localizedDescription
             Log.d("Consent: \(error.localizedDescription)")
         }
         canRequestAds = ConsentInformation.shared.canRequestAds
+        // Fail open when UMP errors or never updated — otherwise ads stay dead forever.
+        if !canRequestAds, consentError != nil || ConsentInformation.shared.privacyOptionsRequirementStatus != .required {
+            canRequestAds = true
+            Log.d("Consent: fail-open canRequestAds=true")
+        }
         privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
         AnalyticsService.log(.consentResult, ["can_request_ads": canRequestAds ? 1 : 0])
+        Log.d("Ads gate premium=\(StoreService.shared.isPremium) rcAds=\(RemoteConfigService.shared.adsEnabled) canRequest=\(canRequestAds) adsOff=\(adsOff)")
         startSDKIfAllowed()
+        // If UI was not ready during consent, retry once shortly after first frame.
+        if !sdkStarted {
+            Task {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                if !self.sdkStarted {
+                    self.canRequestAds = true
+                    self.startSDKIfAllowed()
+                }
+            }
+        }
         if prefs.appSessions >= 2 { maybeAskTracking(after: 2) }
     }
 
     /// Settings › Privacy choices (required by UMP when `privacyOptionsRequired`).
     func showPrivacyOptions() async {
         do {
-            try await ConsentForm.presentPrivacyOptionsForm(from: UIHelpers.topViewController())
+            if let vc = UIHelpers.topViewController() {
+                try await ConsentForm.presentPrivacyOptionsForm(from: vc)
+            }
         } catch {
             Log.d("Privacy options: \(error.localizedDescription)")
         }
-        canRequestAds = ConsentInformation.shared.canRequestAds
+        canRequestAds = ConsentInformation.shared.canRequestAds || ConsentInformation.shared.privacyOptionsRequirementStatus != .required
+        startSDKIfAllowed()
     }
 
     private func startSDKIfAllowed() {
-        guard canRequestAds, !sdkStarted else {
-            if !canRequestAds { splash = false }
+        guard canRequestAds else {
+            splash = false
+            Log.d("Ads SDK not started — canRequestAds=false")
             return
         }
-        sdkStarted = true
-        MobileAds.shared.start(completionHandler: nil)
+        if !sdkStarted {
+            sdkStarted = true
+            #if DEBUG
+            // Test units already fill; tagging helps when using production units in debug.
+            MobileAds.shared.requestConfiguration.testDeviceIdentifiers = ["GADSimulatorID"]
+            #endif
+            MobileAds.shared.start { status in
+                Log.d("MobileAds started adapterCount=\(status.adapterStatusesByClassName.count)")
+            }
+            Log.d("MobileAds.shared.start() called appId=\(AppConfig.info("GADApplicationIdentifier").prefix(20))…")
+        }
+        guard !adsOff else {
+            splash = false
+            Log.d("Ads suppressed after SDK start (premium/RC)")
+            return
+        }
         preloadInterstitial()
         prepareRewarded()
-        if !adsOff { loadAppOpen() } else { splash = false }
+        loadAppOpen()
+    }
+
+    private static var didLogAdConfig = false
+    private func logAdConfigOnce() {
+        guard !Self.didLogAdConfig else { return }
+        Self.didLogAdConfig = true
+        Log.d("AdConfig banner=\(AdConfig.usable(AdConfig.banner)) interstitial=\(AdConfig.usable(AdConfig.interstitial)) rewarded=\(AdConfig.usable(AdConfig.rewarded)) appOpen=\(AdConfig.usable(AdConfig.appOpen)) native=\(AdConfig.usable(AdConfig.native))")
+        Log.d("AdConfig interstitialId=\(AdConfig.interstitial.prefix(28))…")
     }
 
     /// App Tracking Transparency, asked once, after consent, never on the first screen of the first launch.

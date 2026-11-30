@@ -41,13 +41,28 @@ private struct BannerRepresentable: UIViewRepresentable {
         return banner
     }
 
-    func updateUIView(_ banner: BannerView, context: Context) {}
+    func updateUIView(_ banner: BannerView, context: Context) {
+        if banner.rootViewController == nil, let vc = UIHelpers.topViewController() {
+            banner.rootViewController = vc
+            if !context.coordinator.requestedReload {
+                context.coordinator.requestedReload = true
+                banner.load(Request())
+            }
+        }
+    }
 
     @MainActor final class Coordinator: NSObject, BannerViewDelegate {
         @Binding var loaded: Bool
+        var requestedReload = false
         init(loaded: Binding<Bool>) { _loaded = loaded }
-        func bannerViewDidReceiveAd(_ bannerView: BannerView) { loaded = true }
-        func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) { loaded = false }
+        func bannerViewDidReceiveAd(_ bannerView: BannerView) {
+            loaded = true
+            Log.d("Banner loaded")
+        }
+        func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
+            loaded = false
+            Log.d("Banner failed: \(error.localizedDescription)")
+        }
     }
 }
 
