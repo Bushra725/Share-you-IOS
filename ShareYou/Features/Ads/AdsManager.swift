@@ -182,10 +182,12 @@ final class AdsManager: NSObject, ObservableObject {
     // MARK: - Interstitials
 
     /// Picks up a new cooldown or session cap after Remote Config activates.
+    /// Cooldown may be `0` when Firebase sets `interstitial_cooldown_ms` to 0.
     func applyRemoteLimits() {
         let rc = RemoteConfigService.shared
         sessionCap = rc.interstitialSessionCap > 0 ? rc.interstitialSessionCap : 5
-        cooldown = rc.interstitialCooldown > 0 ? rc.interstitialCooldown : 75
+        cooldown = max(0, rc.interstitialCooldown)
+        Log.d("Ads cooldown=\(Int(cooldown * 1000))ms sessionCap=\(sessionCap) rcSource=\(rc.interstitialCooldownSource)")
     }
 
     #if DEBUG

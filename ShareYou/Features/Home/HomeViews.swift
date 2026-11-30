@@ -220,13 +220,17 @@ private struct HomeDebugChips: View {
 
     private func showCooldown() {
         let (cooldown, left) = AdsManager.shared.debugInterstitialCooldown()
+        let src = RemoteConfigService.shared.interstitialCooldownSource
         let cdMs = Int(cooldown * 1000)
         let leftMs = Int(left * 1000)
-        if left > 0 {
-            flash("Cooldown ON · \(leftMs)ms left of \(cdMs)ms")
+        if cooldown <= 0 {
+            flash("Cooldown OFF (0ms, \(src)). Showing…")
+            _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
+        } else if left > 0 {
+            flash("Cooldown ON · \(leftMs)ms left of \(cdMs)ms (\(src))")
             _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
         } else {
-            flash("Cooldown clear (\(cdMs)ms). Showing…")
+            flash("Cooldown clear (\(cdMs)ms, \(src)). Showing…")
             _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
         }
     }
