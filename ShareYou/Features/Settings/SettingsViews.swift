@@ -92,6 +92,7 @@ struct SettingsView: View {
             Section("Debug") {
                 Toggle("Unlock Premium (debug)", isOn: Binding(get: { prefs.premiumDebug }, set: { store.setDebugPremium($0) }))
                 Button("Test crash (Crashlytics)", role: .destructive) { CrashReporter.testCrash() }
+                Button("Test In-App Messaging") { InAppMessagingService.debugTriggerTest() }
                 Button("Reset ad session counters") { prefs.appSessions = 0; prefs.firstTaskDone = false }
             }
             #endif

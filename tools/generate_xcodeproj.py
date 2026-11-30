@@ -21,7 +21,8 @@ PACKAGES = [
     # (key, url, minimum version, [products])
     ("firebase", "https://github.com/firebase/firebase-ios-sdk.git", "12.0.0",
      ["FirebaseAnalytics", "FirebaseCrashlytics", "FirebaseMessaging", "FirebaseRemoteConfig",
-      "FirebaseAuth", "FirebaseFirestore", "FirebaseAppCheck"]),
+      "FirebaseAuth", "FirebaseFirestore", "FirebaseAppCheck", "FirebaseInAppMessaging",
+      "FirebaseInstallations"]),
     ("googlesignin", "https://github.com/google/GoogleSignIn-iOS.git", "8.0.0", ["GoogleSignIn"]),
     ("gma", "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", "12.0.0", ["GoogleMobileAds"]),
     ("ump", "https://github.com/googleads/swift-package-manager-google-user-messaging-platform.git", "3.0.0",

@@ -188,6 +188,41 @@ final class AdsManager: NSObject, ObservableObject {
         cooldown = rc.interstitialCooldown > 0 ? rc.interstitialCooldown : 75
     }
 
+    #if DEBUG
+    /// `(cooldownSec, remainingSec)` for the Home debug CD chip.
+    func debugInterstitialCooldown() -> (cooldown: TimeInterval, remaining: TimeInterval) {
+        let left: TimeInterval
+        if let lastShown {
+            left = max(0, cooldown - Date().timeIntervalSince(lastShown))
+        } else {
+            left = 0
+        }
+        return (cooldown, left)
+    }
+
+    func debugResetInterstitialCooldown() {
+        lastShown = nil
+        actionsSinceAd = 2
+        prefs.firstTaskDone = true
+        Log.d("debug: interstitial cooldown reset")
+    }
+
+    /// Try interstitial while respecting cooldown. Returns remaining seconds if blocked.
+    @discardableResult
+    func debugTryInterstitialRespectingCooldown() -> TimeInterval {
+        prefs.firstTaskDone = true
+        let left = debugInterstitialCooldown().remaining
+        if left > 0 { return left }
+        tryShow(.historyExit)
+        return 0
+    }
+
+    func debugForceInterstitial() {
+        debugResetInterstitialCooldown()
+        tryShow(.historyExit)
+    }
+    #endif
+
     func tryShow(_ place: Place, count: Int = 1) {
         guard RemoteConfigService.shared.interstitialEnabled else { return }
         guard placeReady(place, count: count) else { return }

@@ -23,6 +23,9 @@ enum FirebaseBootstrap {
         // 4. Analytics — no IDFA is read unless the user allows tracking (ATT).
         Analytics.setAnalyticsCollectionEnabled(true)
         AnrMonitor.shared.start()
+
+        // 5. In-App Messaging — suppressed until first UI is ready (see AppContainer).
+        InAppMessagingService.configure()
     }
 }
 

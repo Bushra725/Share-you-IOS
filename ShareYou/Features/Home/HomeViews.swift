@@ -1,4 +1,9 @@
 import SwiftUI
+import UIKit
+#if DEBUG
+import FirebaseInstallations
+import FirebaseMessaging
+#endif
 
 // MARK: - Home
 
@@ -15,6 +20,9 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 hero
                 VStack(spacing: 16) {
+                    #if DEBUG
+                    HomeDebugChips()
+                    #endif
                     if !store.isPremium {
                         NativeAdCard()
                         PremiumBanner {
@@ -129,6 +137,117 @@ struct HomeView: View {
         }
     }
 }
+
+#if DEBUG
+/// Tiny transparent chips — FID / FCM / interstitial cooldown / FIAM (same as Android Home).
+private struct HomeDebugChips: View {
+    @State private var busy = false
+    @State private var toast: String?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            chip("FID") { await copyFID() }
+            chip("FCM") { await copyFCM() }
+            chip("CD") { showCooldown() }
+            chip("GO") { forceInterstitial() }
+            chip("IAM") { await triggerIAM() }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast)
+                    .font(.caption2)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .transition(.opacity)
+                    .padding(.top, 28)
+            }
+        }
+    }
+
+    private func chip(_ label: String, action: @escaping () async -> Void) -> some View {
+        Button {
+            guard !busy else { return }
+            Task {
+                busy = true
+                await action()
+                busy = false
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.28))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.clear)
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+    }
+
+    private func flash(_ text: String) {
+        toast = text
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if toast == text { toast = nil }
+        }
+    }
+
+    private func copyFID() async {
+        do {
+            let id = try await Installations.installations().installationID()
+            UIPasteboard.general.string = id
+            flash("FID copied")
+            Log.d("FID=\(id)")
+        } catch {
+            flash("FID failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func copyFCM() async {
+        do {
+            let token = try await Messaging.messaging().token()
+            Prefs.shared.fcmToken = token
+            UIPasteboard.general.string = token
+            flash("FCM copied")
+        } catch {
+            flash("FCM failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func showCooldown() {
+        let (cooldown, left) = AdsManager.shared.debugInterstitialCooldown()
+        let cdMs = Int(cooldown * 1000)
+        let leftMs = Int(left * 1000)
+        if left > 0 {
+            flash("Cooldown ON · \(leftMs)ms left of \(cdMs)ms")
+            _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
+        } else {
+            flash("Cooldown clear (\(cdMs)ms). Showing…")
+            _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
+        }
+    }
+
+    private func forceInterstitial() {
+        AdsManager.shared.debugForceInterstitial()
+        flash("Forced interstitial (cooldown reset)")
+    }
+
+    private func triggerIAM() async {
+        do {
+            let id = try await Installations.installations().installationID()
+            UIPasteboard.general.string = id
+            InAppMessagingService.debugTriggerTest()
+            flash("FID copied + fiam_test. Add as Test device in Console.")
+        } catch {
+            flash("IAM failed: \(error.localizedDescription)")
+        }
+    }
+}
+#endif
 
 // MARK: - Tools
 

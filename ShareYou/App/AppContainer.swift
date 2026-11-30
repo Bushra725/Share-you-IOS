@@ -31,6 +31,8 @@ final class AppContainer: ObservableObject {
         ads.startSession()
         await remoteConfig.fetch()
         await ads.gatherConsentAndStart()
+        // FIAM after consent/ads init so cards do not race splash.
+        InAppMessagingService.onUIReady()
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -42,6 +44,7 @@ final class AppContainer: ObservableObject {
             if started {
                 LocalNotificationService.shared.cancelTransferWarning()
                 LocalNotificationService.shared.rescheduleReminders()
+                InAppMessagingService.onUIReady()
             }
         case .background:
             AnalyticsService.background()

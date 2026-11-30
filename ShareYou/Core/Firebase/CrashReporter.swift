@@ -108,7 +108,9 @@ enum AnalyticsService {
     }
 
     static func log(_ name: String, _ params: [String: Any] = [:]) {
-        Analytics.logEvent(String(name.prefix(40)), parameters: params.isEmpty ? nil : params)
+        let clean = String(name.prefix(40))
+        Analytics.logEvent(clean, parameters: params.isEmpty ? nil : params)
+        Task { @MainActor in InAppMessagingService.onAnalyticsEvent(clean) }
     }
 
     /// Firebase recommended `screen_view`.
