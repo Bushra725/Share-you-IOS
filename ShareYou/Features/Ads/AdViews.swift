@@ -7,17 +7,23 @@ struct AdBanner: View {
     @EnvironmentObject private var store: StoreService
     @EnvironmentObject private var router: Router
     @State private var loaded = false
+    @State private var loadKey = 0
 
     var body: some View {
-        if !ads.adsOff && AdConfig.usable(AdConfig.banner) {
+        if !ads.adsOff && ads.sdkReady && AdConfig.usable(AdConfig.banner) {
             VStack(spacing: 4) {
                 GeometryReader { geo in
                     BannerRepresentable(width: geo.size.width, loaded: $loaded)
+                        .id(loadKey)
                 }
-                .frame(height: loaded ? 60 : 0)
+                .frame(height: loaded ? 60 : 50)
+                .opacity(loaded ? 1 : 0.01) // keep layout so the request can complete
                 if loaded {
                     Button("Remove ads") { router.paywall() }.font(.caption2)
                 }
+            }
+            .onChange(of: ads.sdkReady) { ready in
+                if ready { loaded = false; loadKey += 1 }
             }
         }
     }
@@ -37,6 +43,7 @@ private struct BannerRepresentable: UIViewRepresentable {
         banner.paidEventHandler = { value in
             AdsManager.trackPaidImpression(value, unitID: AdConfig.banner, format: "banner")
         }
+        Log.d("Banner requesting unit=\(AdConfig.banner.prefix(28))…")
         banner.load(Request())
         return banner
     }
@@ -44,24 +51,41 @@ private struct BannerRepresentable: UIViewRepresentable {
     func updateUIView(_ banner: BannerView, context: Context) {
         if banner.rootViewController == nil, let vc = UIHelpers.topViewController() {
             banner.rootViewController = vc
-            if !context.coordinator.requestedReload {
-                context.coordinator.requestedReload = true
-                banner.load(Request())
-            }
+        }
+        if !context.coordinator.didLoadOrFail, !context.coordinator.requestedReload {
+            context.coordinator.requestedReload = true
+            banner.load(Request())
         }
     }
 
     @MainActor final class Coordinator: NSObject, BannerViewDelegate {
         @Binding var loaded: Bool
         var requestedReload = false
+        var didLoadOrFail = false
+        private var retryCount = 0
         init(loaded: Binding<Bool>) { _loaded = loaded }
         func bannerViewDidReceiveAd(_ bannerView: BannerView) {
+            didLoadOrFail = true
             loaded = true
             Log.d("Banner loaded")
         }
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             loaded = false
             Log.d("Banner failed: \(error.localizedDescription)")
+            // One automatic retry after a short delay (SDK / network race).
+            guard retryCount < 1 else {
+                didLoadOrFail = true
+                return
+            }
+            retryCount += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak bannerView] in
+                guard let bannerView else { return }
+                if bannerView.rootViewController == nil {
+                    bannerView.rootViewController = UIHelpers.topViewController()
+                }
+                Log.d("Banner retry #\(self.retryCount)")
+                bannerView.load(Request())
+            }
         }
     }
 }
@@ -72,7 +96,7 @@ struct NativeAdCard: View {
     @StateObject private var loader = NativeAdLoader()
 
     var body: some View {
-        if !ads.adsOff, AdConfig.usable(AdConfig.native) {
+        if !ads.adsOff, ads.sdkReady, AdConfig.usable(AdConfig.native) {
             Group {
                 if let ad = loader.ad {
                     NativeAdRepresentable(ad: ad)
@@ -82,6 +106,7 @@ struct NativeAdCard: View {
                 }
             }
             .onAppear { loader.load() }
+            .onChange(of: ads.sdkReady) { ready in if ready { loader.reload() } }
         }
     }
 }
@@ -92,12 +117,20 @@ final class NativeAdLoader: NSObject, ObservableObject, NativeAdLoaderDelegate {
     private var adLoader: AdLoader?
 
     func load() {
+        guard AdsManager.shared.sdkReady, !AdsManager.shared.adsOff else { return }
         guard adLoader == nil, ad == nil else { return }
         let loader = AdLoader(adUnitID: AdConfig.native, rootViewController: UIHelpers.topViewController(),
                               adTypes: [.native], options: nil)
         loader.delegate = self
         adLoader = loader
+        Log.d("Native requesting unit=\(AdConfig.native.prefix(28))…")
         loader.load(Request())
+    }
+
+    func reload() {
+        ad = nil
+        adLoader = nil
+        load()
     }
 
     nonisolated func adLoader(_ adLoader: AdLoader, didReceive nativeAd: NativeAd) {
@@ -106,11 +139,15 @@ final class NativeAdLoader: NSObject, ObservableObject, NativeAdLoaderDelegate {
                 AdsManager.trackPaidImpression(value, unitID: AdConfig.native, format: "native")
             }
             self.ad = nativeAd
+            Log.d("Native loaded")
         }
     }
 
     nonisolated func adLoader(_ adLoader: AdLoader, didFailToReceiveAdWithError error: Error) {
-        Task { @MainActor in self.adLoader = nil }
+        Task { @MainActor in
+            Log.d("Native failed: \(error.localizedDescription)")
+            self.adLoader = nil
+        }
     }
 }
 

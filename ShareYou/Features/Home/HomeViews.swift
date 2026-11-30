@@ -150,6 +150,7 @@ private struct HomeDebugChips: View {
             chip("FCM") { await copyFCM() }
             chip("CD") { showCooldown() }
             chip("GO") { forceInterstitial() }
+            chip("AO") { forceAppOpen() }
             chip("IAM") { await triggerIAM() }
             Spacer(minLength: 0)
         }
@@ -238,6 +239,11 @@ private struct HomeDebugChips: View {
     private func forceInterstitial() {
         AdsManager.shared.debugForceInterstitial()
         flash("Forced interstitial (cooldown reset)")
+    }
+
+    private func forceAppOpen() {
+        AdsManager.shared.debugForceAppOpen()
+        flash("App-open requested (sdkReady=\(AdsManager.shared.sdkReady))")
     }
 
     private func triggerIAM() async {
