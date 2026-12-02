@@ -8,6 +8,8 @@ struct RootView: View {
     @EnvironmentObject private var video: VideoController
     /// First-launch branded splash (same ~1.8s hold as Android).
     @State private var introSplash = true
+    /// One-time notifications prompt for installs that finished onboarding before that page existed.
+    @State private var showNotifPrompt = false
 
     var body: some View {
         ZStack {
@@ -66,6 +68,16 @@ struct RootView: View {
         .fullScreenCover(item: $video.presented) { _ in VideoPlayerScreen() }
         .fullScreenCover(isPresented: Binding(get: { !prefs.onboarded }, set: { prefs.onboarded = !$0 })) {
             OnboardingView()
+        }
+        .sheet(isPresented: $showNotifPrompt) {
+            NotificationPermissionSheet(isPresented: $showNotifPrompt)
+        }
+        .task(id: "\(introSplash)-\(ads.splash)-\(prefs.onboarded)") {
+            guard prefs.onboarded, !prefs.pushAsked, !introSplash, !ads.splash else { return }
+            await PushService.shared.refreshStatus()
+            guard PushService.shared.authorization == .notDetermined else { return }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            showNotifPrompt = true
         }
         .onChange(of: router.homePath.count) { _ in ads.noteAction() }
         .onChange(of: router.filesPath.count) { _ in ads.noteAction() }
@@ -142,9 +154,24 @@ struct ForceUpdateView: View {
 
 struct OnboardingView: View {
     @EnvironmentObject private var prefs: Prefs
+    @State private var page = 0
     @State private var name = ""
+    @State private var askingNotif = false
 
     var body: some View {
+        VStack(spacing: 0) {
+            TabView(selection: $page) {
+                welcomePage.tag(0)
+                notificationsPage.tag(1)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .animation(.easeInOut, value: page)
+        }
+        .interactiveDismissDisabled()
+        .trackScreen(page == 0 ? "onboarding" : "onboarding_notifications")
+    }
+
+    private var welcomePage: some View {
         ScrollView {
             VStack(spacing: 22) {
                 Image("AppLogo").resizable().frame(width: 96, height: 96).clipShape(RoundedRectangle(cornerRadius: 24))
@@ -181,15 +208,109 @@ struct OnboardingView: View {
                 Button {
                     let trimmed = name.trimmingCharacters(in: .whitespaces)
                     if !trimmed.isEmpty { prefs.deviceName = String(trimmed.prefix(24)) }
-                    AnalyticsService.click("get_started", screen: "onboarding")
-                    AnalyticsService.log(.tutorialComplete)
-                    prefs.onboarded = true
-                } label: { Text("Get started").frame(maxWidth: .infinity) }
+                    AnalyticsService.click("onboarding_continue", screen: "onboarding")
+                    withAnimation { page = 1 }
+                } label: { Text("Continue").frame(maxWidth: .infinity) }
                 .buttonStyle(BrandButtonStyle())
             }
             .padding(24)
         }
-        .interactiveDismissDisabled()
-        .trackScreen("onboarding")
+    }
+
+    private var notificationsPage: some View {
+        VStack(spacing: 22) {
+            Spacer(minLength: 24)
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(Brand.cyanInk)
+                .padding(28)
+                .background(Brand.cyan3.opacity(0.2), in: Circle())
+            Text("Stay in the loop").font(.title.bold()).multilineTextAlignment(.center)
+            Text("Allow notifications so we can show transfer progress, finished shares, and helpful reminders. You can change this anytime in Settings.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+            Spacer()
+            Button {
+                AnalyticsService.click("notifications_allow", screen: "onboarding_notifications")
+                askingNotif = true
+                Task {
+                    _ = await PushService.shared.requestPermission()
+                    askingNotif = false
+                    finishOnboarding()
+                }
+            } label: {
+                HStack {
+                    if askingNotif { ProgressView().tint(.white) }
+                    Text(askingNotif ? "Asking…" : "Allow notifications")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(BrandButtonStyle())
+            .disabled(askingNotif)
+            Button {
+                AnalyticsService.click("notifications_not_now", screen: "onboarding_notifications")
+                Prefs.shared.pushAsked = true
+                finishOnboarding()
+            } label: {
+                Text("Not now").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(askingNotif)
+        }
+        .padding(24)
+    }
+
+    private func finishOnboarding() {
+        AnalyticsService.log(.tutorialComplete)
+        prefs.onboarded = true
+        AdsManager.shared.onOnboardingFinished()
+    }
+}
+
+/// Allow / Not now sheet for users who already passed the old onboarding.
+struct NotificationPermissionSheet: View {
+    @Binding var isPresented: Bool
+    @State private var asking = false
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(Brand.cyanInk)
+                .padding(.top, 12)
+            Text("Stay in the loop").font(.title2.bold())
+            Text("Allow notifications for transfer progress and reminders. You can change this in Settings anytime.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button {
+                AnalyticsService.click("notifications_allow", screen: "notif_prompt")
+                asking = true
+                Task {
+                    _ = await PushService.shared.requestPermission()
+                    asking = false
+                    isPresented = false
+                }
+            } label: {
+                HStack {
+                    if asking { ProgressView() }
+                    Text(asking ? "Asking…" : "Allow notifications").frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(BrandButtonStyle())
+            .disabled(asking)
+            Button {
+                AnalyticsService.click("notifications_not_now", screen: "notif_prompt")
+                Prefs.shared.pushAsked = true
+                isPresented = false
+            } label: {
+                Text("Not now").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(asking)
+        }
+        .padding(24)
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled(asking)
     }
 }

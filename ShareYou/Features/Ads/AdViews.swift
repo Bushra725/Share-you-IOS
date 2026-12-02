@@ -107,7 +107,7 @@ struct NativeAdCard: View {
     @StateObject private var loader = NativeAdLoader()
 
     var body: some View {
-        if !ads.adsOff, ads.sdkReady, AdConfig.usable(AdConfig.native) {
+        if !ads.adsOff, AdConfig.usable(AdConfig.native) {
             Group {
                 if let ad = loader.ad {
                     NativeAdRepresentable(ad: ad)
@@ -118,6 +118,7 @@ struct NativeAdCard: View {
             }
             .onAppear { loader.load() }
             .onChange(of: ads.sdkReady) { ready in if ready { loader.reload() } }
+            .onChange(of: ads.canRequestAds) { ok in if ok { loader.reload() } }
         }
     }
 }
@@ -126,12 +127,19 @@ struct NativeAdCard: View {
 final class NativeAdLoader: NSObject, ObservableObject, NativeAdLoaderDelegate {
     @Published var ad: NativeAd?
     private var adLoader: AdLoader?
+    private var loading = false
+    private var retries = 0
 
     func load() {
         guard AdsManager.shared.sdkReady, !AdsManager.shared.adsOff else { return }
-        guard adLoader == nil, ad == nil else { return }
-        let loader = AdLoader(adUnitID: AdConfig.native, rootViewController: UIHelpers.topViewController(),
-                              adTypes: [.native], options: nil)
+        guard ad == nil, !loading else { return }
+        loading = true
+        let loader = AdLoader(
+            adUnitID: AdConfig.native,
+            rootViewController: UIHelpers.topViewController(),
+            adTypes: [.native],
+            options: nil
+        )
         loader.delegate = self
         adLoader = loader
         Log.d("Native requesting unit=\(AdConfig.native.prefix(28))…")
@@ -141,11 +149,15 @@ final class NativeAdLoader: NSObject, ObservableObject, NativeAdLoaderDelegate {
     func reload() {
         ad = nil
         adLoader = nil
+        loading = false
+        retries = 0
         load()
     }
 
     nonisolated func adLoader(_ adLoader: AdLoader, didReceive nativeAd: NativeAd) {
         Task { @MainActor in
+            self.loading = false
+            self.retries = 0
             nativeAd.paidEventHandler = { value in
                 AdsManager.trackPaidImpression(value, unitID: AdConfig.native, format: "native")
             }
@@ -156,8 +168,14 @@ final class NativeAdLoader: NSObject, ObservableObject, NativeAdLoaderDelegate {
 
     nonisolated func adLoader(_ adLoader: AdLoader, didFailToReceiveAdWithError error: Error) {
         Task { @MainActor in
-            Log.d("Native failed: \(error.localizedDescription)")
+            self.loading = false
             self.adLoader = nil
+            Log.d("Native failed: \(error.localizedDescription)")
+            guard self.retries < 3 else { return }
+            self.retries += 1
+            let delay = UInt64(self.retries) * 2_000_000_000
+            try? await Task.sleep(nanoseconds: delay)
+            self.load()
         }
     }
 }
@@ -176,6 +194,9 @@ private struct NativeAdRepresentable: UIViewRepresentable {
         badge.layer.cornerRadius = 4
         badge.clipsToBounds = true
         badge.textAlignment = .center
+
+        let choices = AdChoicesView()
+        choices.isUserInteractionEnabled = true
 
         let icon = UIImageView()
         icon.contentMode = .scaleAspectFit
@@ -204,7 +225,7 @@ private struct NativeAdRepresentable: UIViewRepresentable {
         cta.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         cta.layer.cornerRadius = 10
 
-        [badge, icon, headline, body, media, cta].forEach {
+        [badge, choices, icon, headline, body, media, cta].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview($0)
         }
@@ -216,15 +237,20 @@ private struct NativeAdRepresentable: UIViewRepresentable {
             headline.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
             headline.trailingAnchor.constraint(equalTo: badge.leadingAnchor, constant: -8),
             headline.topAnchor.constraint(equalTo: icon.topAnchor),
-            badge.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            badge.trailingAnchor.constraint(equalTo: choices.leadingAnchor, constant: -6),
             badge.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
             badge.widthAnchor.constraint(equalToConstant: 26),
+            choices.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            choices.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
+            choices.widthAnchor.constraint(equalToConstant: 20),
+            choices.heightAnchor.constraint(equalToConstant: 20),
             body.leadingAnchor.constraint(equalTo: headline.leadingAnchor),
             body.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             body.topAnchor.constraint(equalTo: headline.bottomAnchor, constant: 2),
             media.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             media.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             media.topAnchor.constraint(equalTo: body.bottomAnchor, constant: 8),
+            media.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
             media.bottomAnchor.constraint(equalTo: cta.topAnchor, constant: -8),
             cta.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             cta.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
@@ -237,6 +263,7 @@ private struct NativeAdRepresentable: UIViewRepresentable {
         view.bodyView = body
         view.mediaView = media
         view.callToActionView = cta
+        view.adChoicesView = choices
         return view
     }
 
@@ -248,6 +275,7 @@ private struct NativeAdRepresentable: UIViewRepresentable {
         (view.callToActionView as? UIButton)?.setTitle(ad.callToAction, for: .normal)
         view.callToActionView?.isHidden = ad.callToAction == nil
         view.mediaView?.mediaContent = ad.mediaContent
+        // Assign last so the SDK wires click/impression tracking to registered views.
         view.nativeAd = ad
     }
 }

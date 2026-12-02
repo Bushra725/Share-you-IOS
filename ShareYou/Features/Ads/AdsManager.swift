@@ -55,6 +55,8 @@ final class AdsManager: NSObject, ObservableObject {
     private var backgroundAt: Date?
     private var pendingInterstitial = false
     private var pendingAppOpen = false
+    /// Keeps cold/onboarding app-open alive even if splash ends before the SDK fills.
+    private var wantColdAppOpen = false
     private var flushTimer: Timer?
     private var rewardCallback: (() -> Void)?
     private var rewardEarned = false
@@ -76,7 +78,20 @@ final class AdsManager: NSObject, ObservableObject {
         fileOpens = 0
         applyRemoteLimits()
         // Cold-start app-open: every launch after onboarding when not Premium.
-        if prefs.onboarded && !StoreService.shared.isPremium { splash = true }
+        if prefs.onboarded && !StoreService.shared.isPremium {
+            splash = true
+            wantColdAppOpen = true
+            pendingAppOpen = true
+        }
+    }
+
+    /// After the notification onboarding page finishes — load and present an app-open when ready.
+    func onOnboardingFinished() {
+        guard !StoreService.shared.isPremium, RemoteConfigService.shared.adsEnabled else { return }
+        wantColdAppOpen = true
+        pendingAppOpen = true
+        warmAdsIfAllowed()
+        Task { await presentAppOpenWhenReady(timeout: 8) }
     }
 
     /// UMP consent first (shows Google's form only where required, e.g. EEA/UK), then the Mobile Ads SDK.
@@ -168,10 +183,12 @@ final class AdsManager: NSObject, ObservableObject {
         guard sdkReady else { return }
         guard !adsOff else {
             splash = false
+            wantColdAppOpen = false
+            pendingAppOpen = false
             Log.d("Ads suppressed (premium/RC)")
             return
         }
-        if splash { pendingAppOpen = true }
+        if splash || wantColdAppOpen { pendingAppOpen = true }
         preloadInterstitial()
         prepareRewarded()
         loadAppOpen()
@@ -231,6 +248,9 @@ final class AdsManager: NSObject, ObservableObject {
         let first = !prefs.firstTaskDone
         prefs.firstTaskDone = true
         if first { maybeAskTracking(after: 3) }
+        // First-session gate may have been holding a pending interstitial.
+        flushPending()
+        if pendingInterstitial { scheduleFlush() }
     }
 
     // MARK: - Cold-start splash with app-open ad
@@ -239,11 +259,13 @@ final class AdsManager: NSObject, ObservableObject {
         guard splash else { return }
         if adsOff {
             splash = false
+            wantColdAppOpen = false
             return
         }
         pendingAppOpen = true
-        // Wait for SDK + ad load (up to ~5s), then present.
-        let wait = Double.random(in: 3...5)
+        wantColdAppOpen = true
+        // Wait for consent/SDK + fill (up to ~8s) — banner-ready alone is not enough for fullscreen.
+        let wait = Double.random(in: 4...8)
         let start = Date()
         while Date().timeIntervalSince(start) < wait {
             if sdkReady && !adsOff { loadAppOpen() }
@@ -256,14 +278,23 @@ final class AdsManager: NSObject, ObservableObject {
         } else {
             Log.d("App-open cold splash miss sdkReady=\(sdkReady) loaded=\(appOpen != nil) adsOff=\(adsOff)")
             loadAppOpen()
-            // If the ad finishes right after splash, still try to show it.
-            if pendingAppOpen {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if appOpen != nil && !adsOff && !showingFullScreen {
-                    showAppOpen(ignoreCooldown: true)
-                }
-            }
+            await presentAppOpenWhenReady(timeout: 4)
         }
+    }
+
+    /// Poll until an app-open is loaded (or timeout), then present.
+    private func presentAppOpenWhenReady(timeout: TimeInterval) async {
+        let start = Date()
+        while Date().timeIntervalSince(start) < timeout {
+            if adsOff || showingFullScreen { return }
+            if sdkReady { loadAppOpen() }
+            if appOpen != nil && !splash && !blockedNow() {
+                showAppOpen(ignoreCooldown: true)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        Log.d("App-open ready-wait timeout pending=\(pendingAppOpen)")
     }
 
     // MARK: - Interstitials
@@ -332,6 +363,8 @@ final class AdsManager: NSObject, ObservableObject {
 
     func tryShow(_ place: Place, count: Int = 1) {
         guard RemoteConfigService.shared.interstitialEnabled else { return }
+        // Match Android: a finished place counts as a user action for the min-actions gap.
+        actionsSinceAd += 1
         guard placeReady(place, count: count) else { return }
         pendingInterstitial = true
         showInterstitialNow()
@@ -353,7 +386,10 @@ final class AdsManager: NSObject, ObservableObject {
         if adsOff || showingFullScreen || splash { return false }
         if interstitialsShown >= sessionCap { return false }
         if interstitialsShown > 0 && actionsSinceAd < 2 { return false }
+        // Release: first session waits for a finished task. Debug: allow immediately (Android parity).
+        #if !DEBUG
         if prefs.appSessions <= 1 && !prefs.firstTaskDone { return false }
+        #endif
         if let lastShown, Date().timeIntervalSince(lastShown) < cooldown { return false }
         if blockedNow() { return false }
         return true
@@ -363,19 +399,32 @@ final class AdsManager: NSObject, ObservableObject {
         guard pendingInterstitial else { return }
         guard RemoteConfigService.shared.interstitialEnabled else { pendingInterstitial = false; return }
         if adsOff || interstitialsShown >= sessionCap { pendingInterstitial = false; return }
-        guard gatesOK() else { preloadInterstitial(); scheduleFlush(); return }
-        guard let ad = interstitial, let vc = UIHelpers.topViewController() else { preloadInterstitial(); return }
+        guard gatesOK() else {
+            Log.d("Interstitial gated sessions=\(prefs.appSessions) firstTask=\(prefs.firstTaskDone) shown=\(interstitialsShown) actions=\(actionsSinceAd)")
+            preloadInterstitial()
+            scheduleFlush()
+            return
+        }
+        guard let ad = interstitial, let vc = UIHelpers.topViewController() else {
+            Log.d("Interstitial not ready loaded=\(interstitial != nil) — preloading")
+            preloadInterstitial()
+            scheduleFlush()
+            return
+        }
         interstitial = nil
         pendingInterstitial = false
         pendingAppOpen = false
+        wantColdAppOpen = false
         showingFullScreen = true
         lastShown = Date()
         interstitialsShown += 1
         actionsSinceAd = 0
-        applyRemoteLimits()
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "interstitial", "placement": "fullscreen"])
+        Log.d("Interstitial presenting")
         ad.present(from: vc)
+        // Reload inventory after show without resetting sessionCap mid-flight.
+        preloadInterstitial()
     }
 
     private func preloadInterstitial() {
@@ -447,11 +496,16 @@ final class AdsManager: NSObject, ObservableObject {
                     Self.attachPaidTracking(ad, unitID: AdConfig.appOpen, format: "app_open")
                     self.appOpen = ad
                     Log.d("App-open loaded pending=\(self.pendingAppOpen) splash=\(self.splash)")
-                    if self.pendingAppOpen && !self.splash {
+                    if (self.pendingAppOpen || self.wantColdAppOpen) && !self.splash {
                         self.flushPending()
                     }
                 } else {
                     Log.d("App-open failed: \(error?.localizedDescription ?? "unknown")")
+                    // Retry once after a short delay — first request often races SDK start.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        if self.wantColdAppOpen || self.pendingAppOpen { self.loadAppOpen() }
+                    }
                 }
             }
         }
@@ -462,6 +516,7 @@ final class AdsManager: NSObject, ObservableObject {
         // During branded splash we only queue — present right after splash clears.
         if splash {
             pendingAppOpen = true
+            wantColdAppOpen = true
             return
         }
         if showingFullScreen || blockedNow() {
@@ -481,6 +536,7 @@ final class AdsManager: NSObject, ObservableObject {
         }
         appOpen = nil
         pendingAppOpen = false
+        wantColdAppOpen = false
         showingFullScreen = true
         lastShown = Date()
         ad.fullScreenContentDelegate = self
