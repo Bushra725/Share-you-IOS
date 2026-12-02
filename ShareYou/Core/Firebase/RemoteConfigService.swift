@@ -18,7 +18,7 @@ final class RemoteConfigService: ObservableObject {
     /// Remote `0` = no cooldown (same as Android). Missing remote → in-app fallback.
     @Published private(set) var interstitialCooldown: Double = {
         #if DEBUG
-        15
+        0 // Debug: no wait between test interstitials
         #else
         75
         #endif
@@ -42,7 +42,7 @@ final class RemoteConfigService: ObservableObject {
         #endif
         rc.configSettings = settings
         #if DEBUG
-        let defaultCooldownMs = 15_000 as NSNumber
+        let defaultCooldownMs = 0 as NSNumber
         #else
         let defaultCooldownMs = 75_000 as NSNumber
         #endif
@@ -62,7 +62,7 @@ final class RemoteConfigService: ObservableObject {
 
     private var fallbackCooldownSec: Double {
         #if DEBUG
-        15
+        0
         #else
         75
         #endif

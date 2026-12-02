@@ -1,6 +1,7 @@
 #include "Base.xcconfig"
 
-// Debug: Google's public TEST AdMob ids. Never ship these.
+// Debug: Google's public TEST AdMob app + units (also hardcoded in AdConfig for DEBUG).
+// https://developers.google.com/admob/ios/test-ads
 ADMOB_APP_ID = ca-app-pub-3940256099942544~1458002511
 ADMOB_BANNER_ID = ca-app-pub-3940256099942544/2435281174
 ADMOB_INTERSTITIAL_ID = ca-app-pub-3940256099942544/4411468910

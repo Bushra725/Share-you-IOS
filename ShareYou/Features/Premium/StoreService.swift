@@ -25,6 +25,13 @@ final class StoreService: ObservableObject {
     @Published private(set) var willRenew = true
     @Published private(set) var expiration: Date?
     @Published private(set) var isPremium = false
+    /// True only for real StoreKit / Play purchases — not debug toggle or rewarded temp unlock.
+    var hasPaidPremium: Bool {
+        switch entitlement {
+        case .monthly, .yearly, .lifetime: return true
+        case .none, .adTemp, .debug: return false
+        }
+    }
     @Published var message: String?
     @Published private(set) var purchasing = false
     @Published private(set) var loadingProducts = false

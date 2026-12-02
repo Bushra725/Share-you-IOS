@@ -3,16 +3,34 @@ import GoogleMobileAds
 import UserMessagingPlatform
 import AppTrackingTransparency
 
-/// Ad unit ids from the xcconfig files (Debug = Google's test ids, Release = yours).
+/// Ad unit ids. Debug always uses Google's official demo units so every format fills.
+/// Release reads production ids from xcconfig → Info.plist.
 enum AdConfig {
+    #if DEBUG
+    // https://developers.google.com/admob/ios/test-ads
+    static var banner: String { "ca-app-pub-3940256099942544/2435281174" }
+    static var interstitial: String { "ca-app-pub-3940256099942544/4411468910" }
+    static var rewarded: String { "ca-app-pub-3940256099942544/1712485313" }
+    static var appOpen: String { "ca-app-pub-3940256099942544/5575463023" }
+    static var native: String { "ca-app-pub-3940256099942544/3986624511" }
+    #else
     static var banner: String { AppConfig.info("SYAdBannerID") }
     static var interstitial: String { AppConfig.info("SYAdInterstitialID") }
     static var rewarded: String { AppConfig.info("SYAdRewardedID") }
     static var appOpen: String { AppConfig.info("SYAdAppOpenID") }
     static var native: String { AppConfig.info("SYAdNativeID") }
+    #endif
 
     /// Placeholder ids ("REPLACE_ME") are never requested.
     static func usable(_ id: String) -> Bool { id.hasPrefix("ca-app-pub-") && id.contains("/") }
+
+    static var usingGoogleTestUnits: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
 }
 
 /// AdMob with the same rules as the Android app (`Ads.kt`):
@@ -66,7 +84,14 @@ final class AdsManager: NSObject, ObservableObject {
     private var prefs: Prefs { Prefs.shared }
 
     var adsOff: Bool {
+        #if DEBUG
+        // Debug builds always serve Google test ads — ignore Remote Config kill-switch and
+        // debug-Premium toggle so QA can verify every format. Real StoreKit Premium still hides ads.
+        if StoreService.shared.hasPaidPremium { return true }
+        return !canRequestAds
+        #else
         StoreService.shared.isPremium || !RemoteConfigService.shared.adsEnabled || !canRequestAds
+        #endif
     }
 
     // MARK: - Session & consent
@@ -76,9 +101,17 @@ final class AdsManager: NSObject, ObservableObject {
         interstitialsShown = 0
         actionsSinceAd = 0
         fileOpens = 0
+        #if DEBUG
+        // Clear accidental debug-Premium so test ads are not silently suppressed.
+        if prefs.premiumDebug {
+            Log.d("Debug: clearing premiumDebug so test ads can run")
+            prefs.premiumDebug = false
+            StoreService.shared.refresh()
+        }
+        #endif
         applyRemoteLimits()
         // Cold-start app-open: every launch after onboarding when not Premium.
-        if prefs.onboarded && !StoreService.shared.isPremium {
+        if prefs.onboarded && !adsOff {
             splash = true
             wantColdAppOpen = true
             pendingAppOpen = true
@@ -87,7 +120,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// After the notification onboarding page finishes — load and present an app-open when ready.
     func onOnboardingFinished() {
-        guard !StoreService.shared.isPremium, RemoteConfigService.shared.adsEnabled else { return }
+        guard !adsOff else { return }
         wantColdAppOpen = true
         pendingAppOpen = true
         warmAdsIfAllowed()
@@ -164,9 +197,12 @@ final class AdsManager: NSObject, ObservableObject {
             return
         }
         sdkStarted = true
-        // Simulators are test mode by default (GADSimulatorID removed in GMA 12+).
+        #if DEBUG
+        // Demo units already return test creatives; keep logging explicit for QA.
+        Log.d("MobileAds DEBUG using Google TEST units banner/interstitial/rewarded/appOpen/native")
+        #endif
         let appId = AppConfig.info("GADApplicationIdentifier")
-        Log.d("MobileAds.shared.start() appId=\(appId.isEmpty ? "MISSING" : String(appId.prefix(28)))…")
+        Log.d("MobileAds.shared.start() appId=\(appId.isEmpty ? "MISSING" : String(appId.prefix(28)))… testUnits=\(AdConfig.usingGoogleTestUnits)")
         // Must wait for init — loading banners/app-open before this often fails silently.
         MobileAds.shared.start { [weak self] status in
             Task { @MainActor in
@@ -198,8 +234,8 @@ final class AdsManager: NSObject, ObservableObject {
     private func logAdConfigOnce() {
         guard !Self.didLogAdConfig else { return }
         Self.didLogAdConfig = true
-        Log.d("AdConfig banner=\(AdConfig.usable(AdConfig.banner)) interstitial=\(AdConfig.usable(AdConfig.interstitial)) rewarded=\(AdConfig.usable(AdConfig.rewarded)) appOpen=\(AdConfig.usable(AdConfig.appOpen)) native=\(AdConfig.usable(AdConfig.native))")
-        Log.d("AdConfig interstitialId=\(AdConfig.interstitial.prefix(28))…")
+        Log.d("AdConfig testUnits=\(AdConfig.usingGoogleTestUnits) banner=\(AdConfig.usable(AdConfig.banner)) interstitial=\(AdConfig.usable(AdConfig.interstitial)) rewarded=\(AdConfig.usable(AdConfig.rewarded)) appOpen=\(AdConfig.usable(AdConfig.appOpen)) native=\(AdConfig.usable(AdConfig.native))")
+        Log.d("AdConfig ids banner=\(AdConfig.banner) interstitial=\(AdConfig.interstitial) appOpen=\(AdConfig.appOpen) native=\(AdConfig.native) rewarded=\(AdConfig.rewarded)")
     }
 
     /// App Tracking Transparency, asked once, after consent, never on the first screen of the first launch.
