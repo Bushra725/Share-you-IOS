@@ -189,8 +189,13 @@ final class StoreService: ObservableObject {
         else if purchasedEntitlement != .none { entitlement = purchasedEntitlement }
         else if Date() < prefs.premiumAdUntil { entitlement = .adTemp }
         else { entitlement = .none }
+        let wasPremium = isPremium
         isPremium = entitlement != .none
         CrashReporter.log("premium=\(isPremium)")
+        // Turning Premium off must re-enable banners / app-open immediately.
+        if wasPremium != isPremium {
+            AdsManager.shared.applyRemoteLimits()
+        }
     }
 
     var statusLabel: String {

@@ -7,23 +7,28 @@ struct AdBanner: View {
     @EnvironmentObject private var store: StoreService
     @EnvironmentObject private var router: Router
     @State private var loaded = false
+    @State private var bannerHeight: CGFloat = 50
     @State private var loadKey = 0
 
     var body: some View {
         if !ads.adsOff && ads.sdkReady && AdConfig.usable(AdConfig.banner) {
             VStack(spacing: 4) {
                 GeometryReader { geo in
-                    BannerRepresentable(width: geo.size.width, loaded: $loaded)
+                    BannerRepresentable(width: geo.size.width, loaded: $loaded, height: $bannerHeight)
                         .id(loadKey)
                 }
-                .frame(height: loaded ? 60 : 50)
+                .frame(height: bannerHeight)
                 .opacity(loaded ? 1 : 0.01) // keep layout so the request can complete
                 if loaded {
                     Button("Remove ads") { router.paywall() }.font(.caption2)
                 }
             }
             .onChange(of: ads.sdkReady) { ready in
-                if ready { loaded = false; loadKey += 1 }
+                if ready {
+                    loaded = false
+                    bannerHeight = 50
+                    loadKey += 1
+                }
             }
         }
     }
@@ -32,11 +37,13 @@ struct AdBanner: View {
 private struct BannerRepresentable: UIViewRepresentable {
     let width: CGFloat
     @Binding var loaded: Bool
+    @Binding var height: CGFloat
 
-    func makeCoordinator() -> Coordinator { Coordinator(loaded: $loaded) }
+    func makeCoordinator() -> Coordinator { Coordinator(loaded: $loaded, height: $height) }
 
     func makeUIView(context: Context) -> BannerView {
-        let banner = BannerView(adSize: currentOrientationAnchoredAdaptiveBanner(width: max(width, 320)))
+        // GMA 13+: largeAnchoredAdaptiveBanner replaces currentOrientationAnchoredAdaptiveBanner.
+        let banner = BannerView(adSize: largeAnchoredAdaptiveBanner(width: max(width, 320)))
         banner.adUnitID = AdConfig.banner
         banner.rootViewController = UIHelpers.topViewController()
         banner.delegate = context.coordinator
@@ -44,41 +51,45 @@ private struct BannerRepresentable: UIViewRepresentable {
             AdsManager.trackPaidImpression(value, unitID: AdConfig.banner, format: "banner")
         }
         Log.d("Banner requesting unit=\(AdConfig.banner.prefix(28))…")
-        banner.load(Request())
+        if banner.rootViewController != nil {
+            context.coordinator.startedLoad = true
+            banner.load(Request())
+        }
         return banner
     }
 
     func updateUIView(_ banner: BannerView, context: Context) {
+        // Only attach a missing root VC — do not re-request here (avoids canceling the first load).
         if banner.rootViewController == nil, let vc = UIHelpers.topViewController() {
             banner.rootViewController = vc
-        }
-        if !context.coordinator.didLoadOrFail, !context.coordinator.requestedReload {
-            context.coordinator.requestedReload = true
-            banner.load(Request())
+            if !context.coordinator.startedLoad {
+                context.coordinator.startedLoad = true
+                banner.load(Request())
+            }
         }
     }
 
     @MainActor final class Coordinator: NSObject, BannerViewDelegate {
         @Binding var loaded: Bool
-        var requestedReload = false
-        var didLoadOrFail = false
+        @Binding var height: CGFloat
+        var startedLoad = false
         private var retryCount = 0
-        init(loaded: Binding<Bool>) { _loaded = loaded }
+        init(loaded: Binding<Bool>, height: Binding<CGFloat>) {
+            _loaded = loaded
+            _height = height
+        }
         func bannerViewDidReceiveAd(_ bannerView: BannerView) {
-            didLoadOrFail = true
             loaded = true
-            Log.d("Banner loaded")
+            let h = bannerView.adSize.size.height
+            height = h > 0 ? h : 90
+            Log.d("Banner loaded height=\(Int(height))")
         }
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             loaded = false
             Log.d("Banner failed: \(error.localizedDescription)")
-            // One automatic retry after a short delay (SDK / network race).
-            guard retryCount < 1 else {
-                didLoadOrFail = true
-                return
-            }
+            guard retryCount < 2 else { return }
             retryCount += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak bannerView] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak bannerView] in
                 guard let bannerView else { return }
                 if bannerView.rootViewController == nil {
                     bannerView.rootViewController = UIHelpers.topViewController()

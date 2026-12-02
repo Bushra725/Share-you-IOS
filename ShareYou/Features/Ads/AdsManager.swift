@@ -19,7 +19,7 @@ enum AdConfig {
 ///  - UMP consent (GDPR) is gathered before any ad request; ATT is asked after consent, later, at a calm moment.
 ///  - Interstitials: never on app start; only after the first finished task in session 1; 60–90 s cooldown;
 ///    4–6 per session; at least 2 user actions between two; never during a transfer or while audio/video plays.
-///  - App-open ad: cold start from the 2nd session (3–5 s splash wait), or when returning after 3+ minutes.
+///  - App-open ad: cold start after onboarding (3–5 s splash wait), or when returning after 30+ seconds.
 ///  - Rewarded: unlocks a feature until midnight, or Premium for 24 h.
 ///  - Premium hides every ad.
 @MainActor
@@ -49,7 +49,7 @@ final class AdsManager: NSObject, ObservableObject {
     private var lastShown: Date?
     private var cooldown: TimeInterval = 75
     private var interstitialsShown = 0
-    private var sessionCap = 5
+    private var sessionCap = 3
     private var actionsSinceAd = 0
     private var fileOpens = 0
     private var backgroundAt: Date?
@@ -74,9 +74,9 @@ final class AdsManager: NSObject, ObservableObject {
         interstitialsShown = 0
         actionsSinceAd = 0
         fileOpens = 0
-        let rc = RemoteConfigService.shared
         applyRemoteLimits()
-        if prefs.appSessions >= 2 && !StoreService.shared.isPremium { splash = true }
+        // Cold-start app-open: every launch after onboarding when not Premium.
+        if prefs.onboarded && !StoreService.shared.isPremium { splash = true }
     }
 
     /// UMP consent first (shows Google's form only where required, e.g. EEA/UK), then the Mobile Ads SDK.
@@ -89,37 +89,37 @@ final class AdsManager: NSObject, ObservableObject {
         // debug.geography = .EEA
         params.debugSettings = debug
         #endif
-        var consentError: String?
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: params)
-            // Present only when we have a window; nil VC would fail the whole consent flow.
             if let vc = UIHelpers.topViewController() {
                 try await ConsentForm.loadAndPresentIfRequired(from: vc)
             } else {
-                Log.d("Consent: no top VC yet — skipping form, continuing with canRequestAds")
+                Log.d("Consent: no top VC yet — continuing")
             }
         } catch {
-            consentError = error.localizedDescription
             Log.d("Consent: \(error.localizedDescription)")
         }
+        privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+        #if DEBUG
+        // Debug builds always request ads (Google test units) so banners/app-open are verifiable.
+        canRequestAds = true
+        #else
         canRequestAds = ConsentInformation.shared.canRequestAds
-        // Fail open when UMP errors or never updated — otherwise ads stay dead forever.
-        if !canRequestAds, consentError != nil || ConsentInformation.shared.privacyOptionsRequirementStatus != .required {
+        // Fail open outside regions that require a consent form.
+        if !canRequestAds && !privacyOptionsRequired {
             canRequestAds = true
             Log.d("Consent: fail-open canRequestAds=true")
         }
-        privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+        #endif
         AnalyticsService.log(.consentResult, ["can_request_ads": canRequestAds ? 1 : 0])
-        Log.d("Ads gate premium=\(StoreService.shared.isPremium) rcAds=\(RemoteConfigService.shared.adsEnabled) canRequest=\(canRequestAds) adsOff=\(adsOff)")
+        Log.d("Ads gate premium=\(StoreService.shared.isPremium) debugPremium=\(prefs.premiumDebug) rcAds=\(RemoteConfigService.shared.adsEnabled) canRequest=\(canRequestAds) adsOff=\(adsOff) sessions=\(prefs.appSessions)")
         startSDKIfAllowed()
-        // If UI was not ready during consent, retry once shortly after first frame.
-        if !sdkStarted {
+        // Retry if start was skipped (rare race before UI / consent settles).
+        if !sdkStarted || !sdkReady {
             Task {
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                if !self.sdkStarted {
-                    self.canRequestAds = true
-                    self.startSDKIfAllowed()
-                }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !self.canRequestAds { self.canRequestAds = true }
+                self.startSDKIfAllowed()
             }
         }
         if prefs.appSessions >= 2 { maybeAskTracking(after: 2) }
@@ -149,9 +149,7 @@ final class AdsManager: NSObject, ObservableObject {
             return
         }
         sdkStarted = true
-        #if DEBUG
-        MobileAds.shared.requestConfiguration.testDeviceIdentifiers = ["GADSimulatorID"]
-        #endif
+        // Simulators are test mode by default (GADSimulatorID removed in GMA 12+).
         let appId = AppConfig.info("GADApplicationIdentifier")
         Log.d("MobileAds.shared.start() appId=\(appId.isEmpty ? "MISSING" : String(appId.prefix(28)))…")
         // Must wait for init — loading banners/app-open before this often fails silently.
@@ -213,6 +211,8 @@ final class AdsManager: NSObject, ObservableObject {
 
     func appBecameActive() {
         defer { backgroundAt = nil }
+        // Premium may have expired while backgrounded — refresh ad gates.
+        if sdkReady && !adsOff { warmAdsIfAllowed() }
         guard let away = backgroundAt.map({ Date().timeIntervalSince($0) }) else { return }
         if away >= appOpenMinBackground && !adsOff {
             Log.d("App-open resume after \(Int(away))s")
@@ -237,7 +237,7 @@ final class AdsManager: NSObject, ObservableObject {
 
     func runColdSplash() async {
         guard splash else { return }
-        if adsOff || prefs.appSessions < 2 {
+        if adsOff {
             splash = false
             return
         }
@@ -256,6 +256,13 @@ final class AdsManager: NSObject, ObservableObject {
         } else {
             Log.d("App-open cold splash miss sdkReady=\(sdkReady) loaded=\(appOpen != nil) adsOff=\(adsOff)")
             loadAppOpen()
+            // If the ad finishes right after splash, still try to show it.
+            if pendingAppOpen {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if appOpen != nil && !adsOff && !showingFullScreen {
+                    showAppOpen(ignoreCooldown: true)
+                }
+            }
         }
     }
 
@@ -265,7 +272,7 @@ final class AdsManager: NSObject, ObservableObject {
     /// Cooldown may be `0` when Firebase sets `interstitial_cooldown_ms` to 0.
     func applyRemoteLimits() {
         let rc = RemoteConfigService.shared
-        sessionCap = rc.interstitialSessionCap > 0 ? rc.interstitialSessionCap : 5
+        sessionCap = rc.interstitialSessionCap > 0 ? rc.interstitialSessionCap : Int.random(in: 2...3)
         cooldown = max(0, rc.interstitialCooldown)
         Log.d("Ads cooldown=\(Int(cooldown * 1000))ms sessionCap=\(sessionCap) rcSource=\(rc.interstitialCooldownSource) adsEnabled=\(rc.adsEnabled)")
         // Refresh views that gate on computed `adsOff`, then warm inventory.

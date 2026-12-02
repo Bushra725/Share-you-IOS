@@ -148,6 +148,7 @@ private struct HomeDebugChips: View {
         HStack(spacing: 4) {
             chip("FID") { await copyFID() }
             chip("FCM") { await copyFCM() }
+            chip("ADS") { showAdsStatus() }
             chip("CD") { showCooldown() }
             chip("GO") { forceInterstitial() }
             chip("AO") { forceAppOpen() }
@@ -244,6 +245,13 @@ private struct HomeDebugChips: View {
     private func forceAppOpen() {
         AdsManager.shared.debugForceAppOpen()
         flash("App-open requested (sdkReady=\(AdsManager.shared.sdkReady))")
+    }
+
+    private func showAdsStatus() {
+        let a = AdsManager.shared
+        let s = StoreService.shared
+        let rc = RemoteConfigService.shared
+        flash("sdk=\(a.sdkReady) off=\(a.adsOff) prem=\(s.isPremium) rc=\(rc.adsEnabled) ban=\(AdConfig.usable(AdConfig.banner)) ao=\(AdConfig.usable(AdConfig.appOpen))")
     }
 
     private func triggerIAM() async {

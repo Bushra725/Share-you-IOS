@@ -23,7 +23,8 @@ final class RemoteConfigService: ObservableObject {
         75
         #endif
     }()
-    @Published private(set) var interstitialSessionCap = 5
+    /// Max interstitials per app session. Remote key `interstitial_session_cap` (use 2 or 3).
+    @Published private(set) var interstitialSessionCap = 3
     @Published private(set) var remindersEnabled = true
     @Published private(set) var reminderFirstHours: Double = 24
     @Published private(set) var reminderSecondHours: Double = 72
@@ -51,7 +52,7 @@ final class RemoteConfigService: ObservableObject {
             "interstitial_ads_enabled": true as NSNumber,
             "interstitial_cooldown_ms": defaultCooldownMs,
             "interstitial_cooldown_sec": 0 as NSNumber,
-            "interstitial_session_cap": 5 as NSNumber,
+            "interstitial_session_cap": 3 as NSNumber,
             "reminders_enabled": true as NSNumber,
             "reminder_first_hours": 24 as NSNumber,
             "reminder_inactive_hours": 72 as NSNumber
@@ -90,7 +91,8 @@ final class RemoteConfigService: ObservableObject {
         interstitialEnabled = adsEnabled && rc.configValue(forKey: "interstitial_ads_enabled").boolValue
         applyInterstitialCooldown()
         let cap = rc.configValue(forKey: "interstitial_session_cap").numberValue.intValue
-        interstitialSessionCap = cap > 0 ? min(20, max(1, cap)) : 5
+        // Prefer console value; if missing/invalid, pick 2–3 at random (same target range).
+        interstitialSessionCap = cap > 0 ? min(20, max(1, cap)) : Int.random(in: 2...3)
         remindersEnabled = rc.configValue(forKey: "reminders_enabled").boolValue
         reminderFirstHours = max(1, rc.configValue(forKey: "reminder_first_hours").numberValue.doubleValue)
         reminderSecondHours = max(1, rc.configValue(forKey: "reminder_inactive_hours").numberValue.doubleValue)
