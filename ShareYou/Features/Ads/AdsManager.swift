@@ -3,11 +3,11 @@ import GoogleMobileAds
 import UserMessagingPlatform
 import AppTrackingTransparency
 
-/// Ad unit ids. Debug always uses Google's official demo units so every format fills.
+/// Ad unit ids. The **Debug** scheme (`USE_TEST_ADS`) always uses Google's official demo units.
 /// Release reads production ids from xcconfig → Info.plist.
 enum AdConfig {
-    #if DEBUG
-    // https://developers.google.com/admob/ios/test-ads
+    #if DEBUG || USE_TEST_ADS
+    // https://developers.google.com/admob/ios/test-ads — Debug / test build only.
     static var banner: String { "ca-app-pub-3940256099942544/2435281174" }
     static var interstitial: String { "ca-app-pub-3940256099942544/4411468910" }
     static var rewarded: String { "ca-app-pub-3940256099942544/1712485313" }
@@ -25,7 +25,7 @@ enum AdConfig {
     static func usable(_ id: String) -> Bool { id.hasPrefix("ca-app-pub-") && id.contains("/") }
 
     static var usingGoogleTestUnits: Bool {
-        #if DEBUG
+        #if DEBUG || USE_TEST_ADS
         true
         #else
         false
@@ -79,8 +79,8 @@ final class AdsManager: NSObject, ObservableObject {
     private var prefs: Prefs { Prefs.shared }
 
     var adsOff: Bool {
-        #if DEBUG
-        // Debug: serve Google test ads unless a real StoreKit purchase is active.
+        #if DEBUG || USE_TEST_ADS
+        // Test-ads build: serve Google demo units unless a real StoreKit purchase is active.
         if StoreService.shared.hasPaidPremium { return true }
         return !canRequestAds
         #else
@@ -89,7 +89,7 @@ final class AdsManager: NSObject, ObservableObject {
     }
 
     private var interstitialAllowedByRC: Bool {
-        #if DEBUG
+        #if DEBUG || USE_TEST_ADS
         true
         #else
         RemoteConfigService.shared.interstitialEnabled
@@ -103,9 +103,9 @@ final class AdsManager: NSObject, ObservableObject {
         interstitialsShown = 0
         actionsSinceAd = 0
         fileOpens = 0
-        #if DEBUG
+        #if DEBUG || USE_TEST_ADS
         if prefs.premiumDebug {
-            Log.d("Debug: clearing premiumDebug so test ads can run")
+            Log.d("Test ads: clearing premiumDebug so ads can run")
             prefs.premiumDebug = false
             StoreService.shared.refresh()
         }
@@ -135,14 +135,14 @@ final class AdsManager: NSObject, ObservableObject {
     /// UMP consent first where required, then Mobile Ads SDK. Debug always allows requests.
     func gatherConsentAndStart() async {
         logAdConfigOnce()
-        #if DEBUG
+        #if DEBUG || USE_TEST_ADS
         canRequestAds = true
         // Kick SDK immediately so test ads load while UMP runs.
         startSDKIfAllowed()
         #endif
 
         let params = RequestParameters()
-        #if DEBUG
+        #if DEBUG || USE_TEST_ADS
         let debug = DebugSettings()
         params.debugSettings = debug
         #endif
@@ -157,7 +157,7 @@ final class AdsManager: NSObject, ObservableObject {
             Log.d("Consent: \(error.localizedDescription)")
         }
         privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
-        #if DEBUG
+        #if DEBUG || USE_TEST_ADS
         canRequestAds = true
         #else
         canRequestAds = ConsentInformation.shared.canRequestAds
@@ -202,8 +202,8 @@ final class AdsManager: NSObject, ObservableObject {
             return
         }
         sdkStarted = true
-        #if DEBUG
-        Log.d("MobileAds DEBUG using Google TEST units banner/interstitial/rewarded/appOpen/native")
+        #if DEBUG || USE_TEST_ADS
+        Log.d("MobileAds TEST ADS build — banner/interstitial/rewarded/appOpen/native demo units")
         #endif
         let appId = AppConfig.info("GADApplicationIdentifier")
         Log.d("MobileAds.shared.start() appId=\(appId.isEmpty ? "MISSING" : String(appId.prefix(28)))… testUnits=\(AdConfig.usingGoogleTestUnits)")

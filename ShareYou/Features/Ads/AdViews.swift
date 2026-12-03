@@ -20,6 +20,9 @@ struct AdBanner: View {
                 .frame(height: bannerHeight)
                 .opacity(loaded ? 1 : 0.01) // keep layout so the request can complete
                 if loaded {
+                    #if DEBUG || USE_TEST_ADS
+                    Text("Test ads").font(.caption2).foregroundStyle(.secondary)
+                    #endif
                     Button("Remove ads") { router.paywall() }.font(.caption2)
                 }
             }
