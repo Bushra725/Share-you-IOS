@@ -29,19 +29,32 @@ final class AppContainer: ObservableObject {
         store.start()
         auth.start()
         ads.startSession()
-        await remoteConfig.fetch()
-        await ads.gatherConsentAndStart()
+        // Start ads immediately — do NOT wait on Remote Config (slow/offline RC was
+        // blocking MobileAds.start and made every format look "dead").
+        async let adsBoot: Void = ads.gatherConsentAndStart()
+        async let rcBoot: Void = remoteConfig.fetch()
+        _ = await (adsBoot, rcBoot)
+        // FIAM after consent/ads init so cards do not race splash.
+        InAppMessagingService.onUIReady()
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .active:
+            AnalyticsService.foreground()
             ads.appBecameActive()
             store.refreshEntitlements()
+            if started {
+                LocalNotificationService.shared.cancelTransferWarning()
+                LocalNotificationService.shared.rescheduleReminders()
+                InAppMessagingService.onUIReady()
+            }
         case .background:
+            AnalyticsService.background()
             ads.appEnteredBackground()
             vault.lock()
             video.appEnteredBackground()
+            if transfer.hasActiveWork { LocalNotificationService.shared.appBackgroundedDuringTransfer() }
         default:
             break
         }

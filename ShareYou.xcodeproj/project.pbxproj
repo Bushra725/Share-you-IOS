@@ -14,6 +14,8 @@
 		98D358AFB6184DD224838DDE /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 844CDC222B85B8BE420A1C2D /* FirebaseAuth */; };
 		799E302A506B6C1DF1E33217 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = AABB98529ED5A1F84959EDDB /* FirebaseFirestore */; };
 		103B433CDCD81A4CD05DF8C1 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = CB214EFEAEA6281831053DF7 /* FirebaseAppCheck */; };
+		F1AM0001AAAAAAAAAAAA0001 /* FirebaseInAppMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = F1AM0001BBBBBBBBBBBB0001 /* FirebaseInAppMessaging */; };
+		F1IN0001AAAAAAAAAAAA0001 /* FirebaseInstallations in Frameworks */ = {isa = PBXBuildFile; productRef = F1IN0001BBBBBBBBBBBB0001 /* FirebaseInstallations */; };
 		B676FB43C189BE6A27CE948E /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = BD83873FFCDE7219BF31F060 /* GoogleSignIn */; };
 		D908CB77A11C14D5847261B2 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = B4C3FA06613069D24B0C5155 /* GoogleMobileAds */; };
 		8FEE3F185D5691233054A165 /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = 9D52B00CFAF48DE449B4DC8B /* GoogleUserMessagingPlatform */; };
@@ -46,6 +48,8 @@
 				98D358AFB6184DD224838DDE /* FirebaseAuth in Frameworks */,
 				799E302A506B6C1DF1E33217 /* FirebaseFirestore in Frameworks */,
 				103B433CDCD81A4CD05DF8C1 /* FirebaseAppCheck in Frameworks */,
+				F1AM0001AAAAAAAAAAAA0001 /* FirebaseInAppMessaging in Frameworks */,
+				F1IN0001AAAAAAAAAAAA0001 /* FirebaseInstallations in Frameworks */,
 				B676FB43C189BE6A27CE948E /* GoogleSignIn in Frameworks */,
 				D908CB77A11C14D5847261B2 /* GoogleMobileAds in Frameworks */,
 				8FEE3F185D5691233054A165 /* GoogleUserMessagingPlatform in Frameworks */,
@@ -114,10 +118,13 @@
 				844CDC222B85B8BE420A1C2D /* FirebaseAuth */,
 				AABB98529ED5A1F84959EDDB /* FirebaseFirestore */,
 				CB214EFEAEA6281831053DF7 /* FirebaseAppCheck */,
+				F1AM0001BBBBBBBBBBBB0001 /* FirebaseInAppMessaging */,
+				F1IN0001BBBBBBBBBBBB0001 /* FirebaseInstallations */,
 				BD83873FFCDE7219BF31F060 /* GoogleSignIn */,
 				B4C3FA06613069D24B0C5155 /* GoogleMobileAds */,
 				9D52B00CFAF48DE449B4DC8B /* GoogleUserMessagingPlatform */,
 				F11C0E7100010001BBBB0001 /* Lottie */,
+				A11C0E7100010001AAAA0001 /* AdjustSdk */,
 			);
 			productName = ShareYou;
 			productReference = 996AD237BC284D463E664FFE /* ShareYou.app */;
@@ -161,6 +168,7 @@
 				6A67D2DE46DE90B7A363A329 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
 				95312908F87B8B89D1191B7D /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */,
 				F11C0E7100010001CCCC0001 /* XCRemoteSwiftPackageReference "lottie-ios" */,
+				A11C0E7100010001CCCC0001 /* XCRemoteSwiftPackageReference "ios_sdk" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 113236722DEE1DC96F378B9D /* Products */;
@@ -259,11 +267,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CURRENT_PROJECT_VERSION = 183;
 				GENERATE_INFOPLIST_FILE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0.0;
 			};
 			name = Debug;
 		};
@@ -273,11 +284,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CURRENT_PROJECT_VERSION = 183;
 				GENERATE_INFOPLIST_FILE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0.0;
 			};
 			name = Release;
 		};
@@ -326,7 +340,7 @@
 			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 12.0.0;
+				minimumVersion = 13.13.0;
 			};
 		};
 		95312908F87B8B89D1191B7D /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */ = {
@@ -343,6 +357,14 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 4.5.0;
+			};
+		};
+		A11C0E7100010001CCCC0001 /* XCRemoteSwiftPackageReference "ios_sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/adjust/ios_sdk.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -383,6 +405,16 @@
 			package = 168B7AFFA40C239BD6CD3911 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseAppCheck;
 		};
+		F1AM0001BBBBBBBBBBBB0001 /* FirebaseInAppMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 168B7AFFA40C239BD6CD3911 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseInAppMessaging;
+		};
+		F1IN0001BBBBBBBBBBBB0001 /* FirebaseInstallations */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 168B7AFFA40C239BD6CD3911 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseInstallations;
+		};
 		BD83873FFCDE7219BF31F060 /* GoogleSignIn */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AFFF39CB689F6F04D63BF66F /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
@@ -402,6 +434,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = F11C0E7100010001CCCC0001 /* XCRemoteSwiftPackageReference "lottie-ios" */;
 			productName = Lottie;
+		};
+		A11C0E7100010001AAAA0001 /* AdjustSdk */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A11C0E7100010001CCCC0001 /* XCRemoteSwiftPackageReference "ios_sdk" */;
+			productName = AdjustSdk;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

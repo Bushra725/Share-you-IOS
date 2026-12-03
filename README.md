@@ -28,7 +28,7 @@ On top of that, the Crashlytics run script, App Attest and APNs are all set up i
 3. Double-click `ShareYou.xcodeproj`. Xcode downloads the packages automatically (Firebase, Google Sign-In, Google Mobile Ads, UMP), which takes a few minutes the first time.
 4. Pick your iPhone and press **Run ▶**. Use two real devices to test transfers, because the Simulator can't join hotspots or use the camera.
 
-> **Build note:** this project was written on Linux without Xcode, so it has **not been compiled yet**. The code was checked by reading it and with automated consistency checks. Expect a few small compiler fixes on the first build in Xcode. They will most likely be API renames in the Google Mobile Ads 12 and UMP 3 SDKs, or warnings about Swift concurrency.
+> **Build note:** this project was written on Linux without Xcode, so it has **not been compiled yet**. The code was checked by reading it and with automated consistency checks. Expect a few small compiler fixes on the first build in Xcode. They will most likely be API renames in the Google Mobile Ads 13 and UMP 3 SDKs, or warnings about Swift concurrency.
 
 The `ShareYou/` folder is a **synchronized folder** (Xcode 16 feature). Any file you add there is picked up automatically. `tools/generate_xcodeproj.py` regenerates the project file if you ever need to reset it.
 
