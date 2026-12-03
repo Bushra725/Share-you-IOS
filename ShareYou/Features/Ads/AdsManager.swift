@@ -33,13 +33,7 @@ enum AdConfig {
     }
 }
 
-/// AdMob with the same rules as the Android app (`Ads.kt`):
-///  - UMP consent (GDPR) is gathered before any ad request; ATT is asked after consent, later, at a calm moment.
-///  - Interstitials: never on app start; only after the first finished task in session 1; 60–90 s cooldown;
-///    4–6 per session; at least 2 user actions between two; never during a transfer or while audio/video plays.
-///  - App-open ad: cold start after onboarding (3–5 s splash wait), or when returning after 30+ seconds.
-///  - Rewarded: unlocks a feature until midnight, or Premium for 24 h.
-///  - Premium hides every ad.
+/// AdMob with the same rules as the Android app (`Ads.kt`).
 @MainActor
 final class AdsManager: NSObject, ObservableObject {
     static let shared = AdsManager()
@@ -51,7 +45,8 @@ final class AdsManager: NSObject, ObservableObject {
 
     /// Holds the branded splash while a cold-start app-open ad is given a few seconds to load.
     @Published private(set) var splash = false
-    @Published private(set) var canRequestAds = false
+    /// Fail-open so session/splash logic is not blocked before UMP returns.
+    @Published private(set) var canRequestAds = true
     @Published private(set) var privacyOptionsRequired = false
     /// True after `MobileAds.shared.start` finishes — banners must wait for this.
     @Published private(set) var sdkReady = false
@@ -85,12 +80,19 @@ final class AdsManager: NSObject, ObservableObject {
 
     var adsOff: Bool {
         #if DEBUG
-        // Debug builds always serve Google test ads — ignore Remote Config kill-switch and
-        // debug-Premium toggle so QA can verify every format. Real StoreKit Premium still hides ads.
+        // Debug: serve Google test ads unless a real StoreKit purchase is active.
         if StoreService.shared.hasPaidPremium { return true }
         return !canRequestAds
         #else
         StoreService.shared.isPremium || !RemoteConfigService.shared.adsEnabled || !canRequestAds
+        #endif
+    }
+
+    private var interstitialAllowedByRC: Bool {
+        #if DEBUG
+        true
+        #else
+        RemoteConfigService.shared.interstitialEnabled
         #endif
     }
 
@@ -102,7 +104,6 @@ final class AdsManager: NSObject, ObservableObject {
         actionsSinceAd = 0
         fileOpens = 0
         #if DEBUG
-        // Clear accidental debug-Premium so test ads are not silently suppressed.
         if prefs.premiumDebug {
             Log.d("Debug: clearing premiumDebug so test ads can run")
             prefs.premiumDebug = false
@@ -110,31 +111,39 @@ final class AdsManager: NSObject, ObservableObject {
         }
         #endif
         applyRemoteLimits()
-        // Cold-start app-open: every launch after onboarding when not Premium.
-        if prefs.onboarded && !adsOff {
+        // IMPORTANT: do not use `adsOff` here — `canRequestAds` / RC may still be settling.
+        // Gate only on real Premium so cold app-open is armed every launch after onboarding.
+        let premiumBlocks = StoreService.shared.hasPaidPremium
+            || (!AdConfig.usingGoogleTestUnits && StoreService.shared.isPremium)
+        if prefs.onboarded && !premiumBlocks {
             splash = true
             wantColdAppOpen = true
             pendingAppOpen = true
+            Log.d("Cold app-open armed sessions=\(prefs.appSessions)")
         }
     }
 
     /// After the notification onboarding page finishes — load and present an app-open when ready.
     func onOnboardingFinished() {
-        guard !adsOff else { return }
+        guard !StoreService.shared.hasPaidPremium else { return }
         wantColdAppOpen = true
         pendingAppOpen = true
         warmAdsIfAllowed()
         Task { await presentAppOpenWhenReady(timeout: 8) }
     }
 
-    /// UMP consent first (shows Google's form only where required, e.g. EEA/UK), then the Mobile Ads SDK.
+    /// UMP consent first where required, then Mobile Ads SDK. Debug always allows requests.
     func gatherConsentAndStart() async {
         logAdConfigOnce()
+        #if DEBUG
+        canRequestAds = true
+        // Kick SDK immediately so test ads load while UMP runs.
+        startSDKIfAllowed()
+        #endif
+
         let params = RequestParameters()
         #if DEBUG
         let debug = DebugSettings()
-        // Uncomment to test the GDPR form outside the EEA:
-        // debug.geography = .EEA
         params.debugSettings = debug
         #endif
         do {
@@ -149,20 +158,17 @@ final class AdsManager: NSObject, ObservableObject {
         }
         privacyOptionsRequired = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
         #if DEBUG
-        // Debug builds always request ads (Google test units) so banners/app-open are verifiable.
         canRequestAds = true
         #else
         canRequestAds = ConsentInformation.shared.canRequestAds
-        // Fail open outside regions that require a consent form.
         if !canRequestAds && !privacyOptionsRequired {
             canRequestAds = true
             Log.d("Consent: fail-open canRequestAds=true")
         }
         #endif
         AnalyticsService.log(.consentResult, ["can_request_ads": canRequestAds ? 1 : 0])
-        Log.d("Ads gate premium=\(StoreService.shared.isPremium) debugPremium=\(prefs.premiumDebug) rcAds=\(RemoteConfigService.shared.adsEnabled) canRequest=\(canRequestAds) adsOff=\(adsOff) sessions=\(prefs.appSessions)")
+        Log.d("Ads gate premium=\(StoreService.shared.isPremium) paid=\(StoreService.shared.hasPaidPremium) debugPremium=\(prefs.premiumDebug) rcAds=\(RemoteConfigService.shared.adsEnabled) canRequest=\(canRequestAds) adsOff=\(adsOff) sessions=\(prefs.appSessions) splash=\(splash)")
         startSDKIfAllowed()
-        // Retry if start was skipped (rare race before UI / consent settles).
         if !sdkStarted || !sdkReady {
             Task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -173,7 +179,6 @@ final class AdsManager: NSObject, ObservableObject {
         if prefs.appSessions >= 2 { maybeAskTracking(after: 2) }
     }
 
-    /// Settings › Privacy choices (required by UMP when `privacyOptionsRequired`).
     func showPrivacyOptions() async {
         do {
             if let vc = UIHelpers.topViewController() {
@@ -198,23 +203,21 @@ final class AdsManager: NSObject, ObservableObject {
         }
         sdkStarted = true
         #if DEBUG
-        // Demo units already return test creatives; keep logging explicit for QA.
         Log.d("MobileAds DEBUG using Google TEST units banner/interstitial/rewarded/appOpen/native")
         #endif
         let appId = AppConfig.info("GADApplicationIdentifier")
         Log.d("MobileAds.shared.start() appId=\(appId.isEmpty ? "MISSING" : String(appId.prefix(28)))… testUnits=\(AdConfig.usingGoogleTestUnits)")
-        // Must wait for init — loading banners/app-open before this often fails silently.
         MobileAds.shared.start { [weak self] status in
             Task { @MainActor in
                 guard let self else { return }
                 self.sdkReady = true
                 Log.d("MobileAds ready adapters=\(status.adapterStatusesByClassName.count) adsOff=\(self.adsOff)")
+                self.objectWillChange.send()
                 self.warmAdsIfAllowed()
             }
         }
     }
 
-    /// Preload fullscreen inventory once the SDK is ready and ads are allowed.
     private func warmAdsIfAllowed() {
         guard sdkReady else { return }
         guard !adsOff else {
@@ -225,9 +228,9 @@ final class AdsManager: NSObject, ObservableObject {
             return
         }
         if splash || wantColdAppOpen { pendingAppOpen = true }
-        preloadInterstitial()
-        prepareRewarded()
-        loadAppOpen()
+        Task { await self.preloadInterstitialAsync() }
+        Task { await self.prepareRewardedAsync() }
+        Task { await self.loadAppOpenAsync() }
     }
 
     private static var didLogAdConfig = false
@@ -238,7 +241,6 @@ final class AdsManager: NSObject, ObservableObject {
         Log.d("AdConfig ids banner=\(AdConfig.banner) interstitial=\(AdConfig.interstitial) appOpen=\(AdConfig.appOpen) native=\(AdConfig.native) rewarded=\(AdConfig.rewarded)")
     }
 
-    /// App Tracking Transparency, asked once, after consent, never on the first screen of the first launch.
     func maybeAskTracking(after seconds: Double = 1.5) {
         guard !prefs.attAsked, ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { return }
         Task {
@@ -263,28 +265,29 @@ final class AdsManager: NSObject, ObservableObject {
     func appEnteredBackground() { backgroundAt = Date() }
 
     func appBecameActive() {
-        defer { backgroundAt = nil }
-        // Premium may have expired while backgrounded — refresh ad gates.
+        let away = backgroundAt.map { Date().timeIntervalSince($0) }
+        backgroundAt = nil
         if sdkReady && !adsOff { warmAdsIfAllowed() }
-        guard let away = backgroundAt.map({ Date().timeIntervalSince($0) }) else { return }
+        guard let away else { return }
         if away >= appOpenMinBackground && !adsOff {
             Log.d("App-open resume after \(Int(away))s")
             pendingAppOpen = true
-            if appOpen != nil { showAppOpen(ignoreCooldown: true) } else { loadAppOpen() }
+            if appOpen != nil {
+                showAppOpen(ignoreCooldown: true)
+            } else {
+                Task { await loadAppOpenAsync() }
+            }
         } else {
             flushPending()
         }
     }
 
-    /// A navigation counts as a user action. Two are required between interstitials.
     func noteAction() { actionsSinceAd += 1 }
 
-    /// The first finished task of session 1 is what allows interstitials to start.
     func markTaskDone() {
         let first = !prefs.firstTaskDone
         prefs.firstTaskDone = true
         if first { maybeAskTracking(after: 3) }
-        // First-session gate may have been holding a pending interstitial.
         flushPending()
         if pendingInterstitial { scheduleFlush() }
     }
@@ -300,11 +303,10 @@ final class AdsManager: NSObject, ObservableObject {
         }
         pendingAppOpen = true
         wantColdAppOpen = true
-        // Wait for consent/SDK + fill (up to ~8s) — banner-ready alone is not enough for fullscreen.
         let wait = Double.random(in: 4...8)
         let start = Date()
         while Date().timeIntervalSince(start) < wait {
-            if sdkReady && !adsOff { loadAppOpen() }
+            if sdkReady && !adsOff { await loadAppOpenAsync() }
             if appOpen != nil && !blockedNow() && canRequestAds { break }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
@@ -313,17 +315,16 @@ final class AdsManager: NSObject, ObservableObject {
             showAppOpen(ignoreCooldown: true)
         } else {
             Log.d("App-open cold splash miss sdkReady=\(sdkReady) loaded=\(appOpen != nil) adsOff=\(adsOff)")
-            loadAppOpen()
+            await loadAppOpenAsync()
             await presentAppOpenWhenReady(timeout: 4)
         }
     }
 
-    /// Poll until an app-open is loaded (or timeout), then present.
     private func presentAppOpenWhenReady(timeout: TimeInterval) async {
         let start = Date()
         while Date().timeIntervalSince(start) < timeout {
             if adsOff || showingFullScreen { return }
-            if sdkReady { loadAppOpen() }
+            if sdkReady { await loadAppOpenAsync() }
             if appOpen != nil && !splash && !blockedNow() {
                 showAppOpen(ignoreCooldown: true)
                 return
@@ -335,20 +336,16 @@ final class AdsManager: NSObject, ObservableObject {
 
     // MARK: - Interstitials
 
-    /// Picks up a new cooldown or session cap after Remote Config activates.
-    /// Cooldown may be `0` when Firebase sets `interstitial_cooldown_ms` to 0.
     func applyRemoteLimits() {
         let rc = RemoteConfigService.shared
         sessionCap = rc.interstitialSessionCap > 0 ? rc.interstitialSessionCap : Int.random(in: 2...3)
         cooldown = max(0, rc.interstitialCooldown)
         Log.d("Ads cooldown=\(Int(cooldown * 1000))ms sessionCap=\(sessionCap) rcSource=\(rc.interstitialCooldownSource) adsEnabled=\(rc.adsEnabled)")
-        // Refresh views that gate on computed `adsOff`, then warm inventory.
         objectWillChange.send()
         warmAdsIfAllowed()
     }
 
     #if DEBUG
-    /// `(cooldownSec, remainingSec)` for the Home debug CD chip.
     func debugInterstitialCooldown() -> (cooldown: TimeInterval, remaining: TimeInterval) {
         let left: TimeInterval
         if let lastShown {
@@ -366,7 +363,6 @@ final class AdsManager: NSObject, ObservableObject {
         Log.d("debug: interstitial cooldown reset")
     }
 
-    /// Try interstitial while respecting cooldown. Returns remaining seconds if blocked.
     @discardableResult
     func debugTryInterstitialRespectingCooldown() -> TimeInterval {
         prefs.firstTaskDone = true
@@ -381,15 +377,14 @@ final class AdsManager: NSObject, ObservableObject {
         tryShow(.historyExit)
     }
 
-    /// Home debug chip: force an app-open attempt.
     func debugForceAppOpen() {
         prefs.appSessions = max(prefs.appSessions, 2)
         pendingAppOpen = true
         if appOpen != nil {
             showAppOpen(ignoreCooldown: true)
         } else {
-            loadAppOpen()
             Task {
+                await loadAppOpenAsync()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 if self.appOpen != nil { self.showAppOpen(ignoreCooldown: true) }
             }
@@ -398,8 +393,10 @@ final class AdsManager: NSObject, ObservableObject {
     #endif
 
     func tryShow(_ place: Place, count: Int = 1) {
-        guard RemoteConfigService.shared.interstitialEnabled else { return }
-        // Match Android: a finished place counts as a user action for the min-actions gap.
+        guard interstitialAllowedByRC else {
+            Log.d("Interstitial blocked by Remote Config")
+            return
+        }
         actionsSinceAd += 1
         guard placeReady(place, count: count) else { return }
         pendingInterstitial = true
@@ -422,7 +419,6 @@ final class AdsManager: NSObject, ObservableObject {
         if adsOff || showingFullScreen || splash { return false }
         if interstitialsShown >= sessionCap { return false }
         if interstitialsShown > 0 && actionsSinceAd < 2 { return false }
-        // Release: first session waits for a finished task. Debug: allow immediately (Android parity).
         #if !DEBUG
         if prefs.appSessions <= 1 && !prefs.firstTaskDone { return false }
         #endif
@@ -433,17 +429,17 @@ final class AdsManager: NSObject, ObservableObject {
 
     private func showInterstitialNow() {
         guard pendingInterstitial else { return }
-        guard RemoteConfigService.shared.interstitialEnabled else { pendingInterstitial = false; return }
+        guard interstitialAllowedByRC else { pendingInterstitial = false; return }
         if adsOff || interstitialsShown >= sessionCap { pendingInterstitial = false; return }
         guard gatesOK() else {
             Log.d("Interstitial gated sessions=\(prefs.appSessions) firstTask=\(prefs.firstTaskDone) shown=\(interstitialsShown) actions=\(actionsSinceAd)")
-            preloadInterstitial()
+            Task { await preloadInterstitialAsync() }
             scheduleFlush()
             return
         }
-        guard let ad = interstitial, let vc = UIHelpers.topViewController() else {
-            Log.d("Interstitial not ready loaded=\(interstitial != nil) — preloading")
-            preloadInterstitial()
+        guard let ad = interstitial else {
+            Log.d("Interstitial not ready — preloading")
+            Task { await preloadInterstitialAsync() }
             scheduleFlush()
             return
         }
@@ -458,30 +454,29 @@ final class AdsManager: NSObject, ObservableObject {
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "interstitial", "placement": "fullscreen"])
         Log.d("Interstitial presenting")
-        ad.present(from: vc)
-        // Reload inventory after show without resetting sessionCap mid-flight.
-        preloadInterstitial()
+        // Google SwiftUI samples present with nil root; falls back to key window.
+        ad.present(from: UIHelpers.topViewController())
+        Task { await preloadInterstitialAsync() }
     }
 
-    private func preloadInterstitial() {
+    private func preloadInterstitialAsync() async {
         guard sdkReady, !adsOff, interstitial == nil, !loadingInterstitial, AdConfig.usable(AdConfig.interstitial) else { return }
         loadingInterstitial = true
-        InterstitialAd.load(with: AdConfig.interstitial, request: Request()) { [weak self] ad, error in
-            Task { @MainActor in
-                guard let self else { return }
-                self.loadingInterstitial = false
-                if let ad {
-                    Self.attachPaidTracking(ad, unitID: AdConfig.interstitial, format: "interstitial")
-                    self.interstitial = ad
-                    self.flushPending()
-                } else { Log.d("Interstitial failed: \(error?.localizedDescription ?? "")") }
-            }
+        Log.d("Interstitial loading unit=\(AdConfig.interstitial)")
+        do {
+            let ad = try await InterstitialAd.load(with: AdConfig.interstitial, request: Request())
+            Self.attachPaidTracking(ad, unitID: AdConfig.interstitial, format: "interstitial")
+            interstitial = ad
+            Log.d("Interstitial loaded")
+            flushPending()
+        } catch {
+            Log.d("Interstitial failed: \(error.localizedDescription)")
         }
+        loadingInterstitial = false
     }
 
     // MARK: - Pending flush
 
-    /// No full-screen ad during a transfer or while audio or video is playing.
     private func blockedNow() -> Bool {
         TransferManager.shared.hasActiveWork || MusicController.shared.isPlaying || VideoController.shared.isPlaying
             || PcShare.shared.running
@@ -517,39 +512,33 @@ final class AdsManager: NSObject, ObservableObject {
 
     // MARK: - App open
 
-    private func loadAppOpen() {
+    private func loadAppOpenAsync() async {
         guard sdkReady, !adsOff, appOpen == nil, !loadingAppOpen, AdConfig.usable(AdConfig.appOpen) else {
             Log.d("App-open skip load sdkReady=\(sdkReady) adsOff=\(adsOff) loading=\(loadingAppOpen) usable=\(AdConfig.usable(AdConfig.appOpen))")
             return
         }
         loadingAppOpen = true
-        Log.d("App-open loading unit=\(AdConfig.appOpen.prefix(28))…")
-        AppOpenAd.load(with: AdConfig.appOpen, request: Request()) { [weak self] ad, error in
-            Task { @MainActor in
-                guard let self else { return }
-                self.loadingAppOpen = false
-                if let ad {
-                    Self.attachPaidTracking(ad, unitID: AdConfig.appOpen, format: "app_open")
-                    self.appOpen = ad
-                    Log.d("App-open loaded pending=\(self.pendingAppOpen) splash=\(self.splash)")
-                    if (self.pendingAppOpen || self.wantColdAppOpen) && !self.splash {
-                        self.flushPending()
-                    }
-                } else {
-                    Log.d("App-open failed: \(error?.localizedDescription ?? "unknown")")
-                    // Retry once after a short delay — first request often races SDK start.
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 2_000_000_000)
-                        if self.wantColdAppOpen || self.pendingAppOpen { self.loadAppOpen() }
-                    }
-                }
+        Log.d("App-open loading unit=\(AdConfig.appOpen)")
+        do {
+            let ad = try await AppOpenAd.load(with: AdConfig.appOpen, request: Request())
+            Self.attachPaidTracking(ad, unitID: AdConfig.appOpen, format: "app_open")
+            appOpen = ad
+            Log.d("App-open loaded pending=\(pendingAppOpen) splash=\(splash)")
+            if (pendingAppOpen || wantColdAppOpen) && !splash {
+                flushPending()
+            }
+        } catch {
+            Log.d("App-open failed: \(error.localizedDescription)")
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if self.wantColdAppOpen || self.pendingAppOpen { await self.loadAppOpenAsync() }
             }
         }
+        loadingAppOpen = false
     }
 
     private func showAppOpen(ignoreCooldown: Bool) {
         guard !adsOff else { return }
-        // During branded splash we only queue — present right after splash clears.
         if splash {
             pendingAppOpen = true
             wantColdAppOpen = true
@@ -560,9 +549,9 @@ final class AdsManager: NSObject, ObservableObject {
             scheduleFlush()
             return
         }
-        guard let ad = appOpen, let vc = UIHelpers.topViewController() else {
+        guard let ad = appOpen else {
             pendingAppOpen = true
-            loadAppOpen()
+            Task { await loadAppOpenAsync() }
             return
         }
         if !ignoreCooldown, let lastShown, Date().timeIntervalSince(lastShown) < cooldown {
@@ -578,25 +567,28 @@ final class AdsManager: NSObject, ObservableObject {
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "app_open", "placement": "splash"])
         Log.d("App-open presenting")
-        ad.present(from: vc)
+        ad.present(from: UIHelpers.topViewController())
     }
 
     // MARK: - Rewarded
 
-    func prepareRewarded() {
+    private func prepareRewardedAsync() async {
         guard sdkReady, rewarded == nil, !loadingRewarded, AdConfig.usable(AdConfig.rewarded) else { return }
         loadingRewarded = true
-        RewardedAd.load(with: AdConfig.rewarded, request: Request()) { [weak self] ad, error in
-            Task { @MainActor in
-                guard let self else { return }
-                self.loadingRewarded = false
-                if let ad {
-                    Self.attachPaidTracking(ad, unitID: AdConfig.rewarded, format: "rewarded")
-                }
-                self.rewarded = ad
-                if ad == nil { Log.d("Rewarded failed: \(error?.localizedDescription ?? "")") }
-            }
+        Log.d("Rewarded loading unit=\(AdConfig.rewarded)")
+        do {
+            let ad = try await RewardedAd.load(with: AdConfig.rewarded, request: Request())
+            Self.attachPaidTracking(ad, unitID: AdConfig.rewarded, format: "rewarded")
+            rewarded = ad
+            Log.d("Rewarded loaded")
+        } catch {
+            Log.d("Rewarded failed: \(error.localizedDescription)")
         }
+        loadingRewarded = false
+    }
+
+    func prepareRewarded() {
+        Task { await prepareRewardedAsync() }
     }
 
     /// Plays a rewarded ad. `onReward` only runs after the viewer has earned the reward.
@@ -609,8 +601,8 @@ final class AdsManager: NSObject, ObservableObject {
             onUnavailable(String(localized: "The reward video needs internet. Connect to Wi-Fi or mobile data, then try again."))
             return
         }
-        guard let ad = rewarded, let vc = UIHelpers.topViewController() else {
-            prepareRewarded()
+        guard let ad = rewarded else {
+            Task { await prepareRewardedAsync() }
             onUnavailable(String(localized: "The reward video is not ready yet. Stay on a network with internet and try again."))
             return
         }
@@ -620,7 +612,7 @@ final class AdsManager: NSObject, ObservableObject {
         showingFullScreen = true
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "rewarded", "placement": "premium_unlock"])
-        ad.present(from: vc) { [weak self] in
+        ad.present(from: UIHelpers.topViewController()) { [weak self] in
             Task { @MainActor in self?.rewardEarned = true }
         }
     }
@@ -633,15 +625,14 @@ final class AdsManager: NSObject, ObservableObject {
         }
         rewardEarned = false
         rewardCallback = nil
-        preloadInterstitial()
-        prepareRewarded()
-        loadAppOpen()
+        Task { await preloadInterstitialAsync() }
+        Task { await prepareRewardedAsync() }
+        Task { await loadAppOpenAsync() }
         flushPending()
     }
 
     // MARK: - Adjust ad revenue
 
-    /// Shared by fullscreen ads + banner/native in `AdViews`.
     static func trackPaidImpression(_ value: AdValue, unitID: String, format: String) {
         let micros = value.value.multiplying(byPowerOf10: 6).int64Value
         AdjustService.trackAdRevenue(
@@ -681,9 +672,9 @@ extension AdsManager: FullScreenContentDelegate {
             Log.d("Fullscreen present failed: \(error.localizedDescription)")
             self.showingFullScreen = false
             self.rewardCallback = nil
-            self.preloadInterstitial()
-            self.prepareRewarded()
-            self.loadAppOpen()
+            Task { await self.preloadInterstitialAsync() }
+            Task { await self.prepareRewardedAsync() }
+            Task { await self.loadAppOpenAsync() }
         }
     }
 }

@@ -29,8 +29,11 @@ final class AppContainer: ObservableObject {
         store.start()
         auth.start()
         ads.startSession()
-        await remoteConfig.fetch()
-        await ads.gatherConsentAndStart()
+        // Start ads immediately — do NOT wait on Remote Config (slow/offline RC was
+        // blocking MobileAds.start and made every format look "dead").
+        async let adsBoot: Void = ads.gatherConsentAndStart()
+        async let rcBoot: Void = remoteConfig.fetch()
+        _ = await (adsBoot, rcBoot)
         // FIAM after consent/ads init so cards do not race splash.
         InAppMessagingService.onUIReady()
     }

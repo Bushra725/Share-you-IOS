@@ -42,30 +42,25 @@ private struct BannerRepresentable: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(loaded: $loaded, height: $height) }
 
     func makeUIView(context: Context) -> BannerView {
-        // GMA 13+: largeAnchoredAdaptiveBanner replaces currentOrientationAnchoredAdaptiveBanner.
-        let banner = BannerView(adSize: largeAnchoredAdaptiveBanner(width: max(width, 320)))
+        // GMA 13+: largeAnchoredAdaptiveBanner (Google's current API).
+        let w = max(width, UIScreen.main.bounds.width, 320)
+        let banner = BannerView(adSize: largeAnchoredAdaptiveBanner(width: w))
         banner.adUnitID = AdConfig.banner
         banner.rootViewController = UIHelpers.topViewController()
         banner.delegate = context.coordinator
         banner.paidEventHandler = { value in
             AdsManager.trackPaidImpression(value, unitID: AdConfig.banner, format: "banner")
         }
-        Log.d("Banner requesting unit=\(AdConfig.banner.prefix(28))…")
-        if banner.rootViewController != nil {
-            context.coordinator.startedLoad = true
-            banner.load(Request())
-        }
+        // Load immediately — root VC can be attached later (matches Google SwiftUI sample).
+        Log.d("Banner requesting unit=\(AdConfig.banner)")
+        context.coordinator.startedLoad = true
+        banner.load(Request())
         return banner
     }
 
     func updateUIView(_ banner: BannerView, context: Context) {
-        // Only attach a missing root VC — do not re-request here (avoids canceling the first load).
-        if banner.rootViewController == nil, let vc = UIHelpers.topViewController() {
-            banner.rootViewController = vc
-            if !context.coordinator.startedLoad {
-                context.coordinator.startedLoad = true
-                banner.load(Request())
-            }
+        if banner.rootViewController == nil {
+            banner.rootViewController = UIHelpers.topViewController()
         }
     }
 
