@@ -107,6 +107,7 @@ struct FileSourceButtons: View {
                         "count": items.count,
                         "total_bytes": AnalyticsService.bytes(items.reduce(0) { $0 + $1.size })
                     ])
+                    AnalyticsService.featureStep(.fileTransfer, stepName: "file_selected")
                 }
                     .ignoresSafeArea(edges: .bottom)
                     .stablePickerSheet()
@@ -124,6 +125,7 @@ struct FileSourceButtons: View {
                         "count": staged.count,
                         "total_bytes": AnalyticsService.bytes(staged.reduce(0) { $0 + $1.size })
                     ])
+                    AnalyticsService.featureStep(.fileTransfer, stepName: "file_selected")
                 }
                 .ignoresSafeArea(edges: .bottom)
                 .stablePickerSheet()

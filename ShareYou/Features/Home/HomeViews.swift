@@ -33,14 +33,38 @@ struct HomeView: View {
                     SectionCard {
                         Text("Quick tools").font(.headline).padding(.bottom, 8)
                         TileGrid(items: [
-                            ToolItem(icon: "desktopcomputer", title: "Connect PC", color: Brand.catApps) { AnalyticsService.click("tool_connect_pc", screen: "home"); router.push(.pc) },
-                            ToolItem(icon: "person.3.fill", title: "Group share", color: Brand.catVideo) { AnalyticsService.click("tool_group_share", screen: "home"); router.push(.group) },
-                            ToolItem(icon: "lock.fill", title: "Safebox", color: Brand.catSafe) { AnalyticsService.click("tool_safebox", screen: "home"); router.push(.safebox) },
-                            ToolItem(icon: "arrow.triangle.2.circlepath", title: "Converter", color: Brand.catDocs) { AnalyticsService.click("tool_converter", screen: "home"); router.push(.converter) },
-                            ToolItem(icon: "sparkles", title: "Clean", color: Brand.catPink) { AnalyticsService.click("tool_clean", screen: "home"); router.push(.clean) },
-                            ToolItem(icon: "music.note", title: "Music", color: Brand.catMusic) { AnalyticsService.click("tool_music", screen: "home"); router.tab = .player },
-                            ToolItem(icon: "film.fill", title: "Videos", color: Brand.catVideo) { AnalyticsService.click("tool_videos", screen: "home"); router.push(.category(.videos)) },
-                            ToolItem(icon: "clock.arrow.circlepath", title: "History", color: Brand.catDownload) { AnalyticsService.click("tool_history", screen: "home"); router.push(.history) }
+                            ToolItem(icon: "desktopcomputer", title: "Connect PC", color: Brand.catApps) {
+                                AnalyticsService.openFeature(.pcShare, itemId: "tool_connect_pc", sourceScreen: ScreenNames.home)
+                                router.push(.pc)
+                            },
+                            ToolItem(icon: "person.3.fill", title: "Group share", color: Brand.catVideo) {
+                                AnalyticsService.openFeature(.groupShare, itemId: "tool_group_share", sourceScreen: ScreenNames.home)
+                                router.push(.group)
+                            },
+                            ToolItem(icon: "lock.fill", title: "Safebox", color: Brand.catSafe) {
+                                AnalyticsService.openFeature(.safebox, itemId: "tool_safebox", sourceScreen: ScreenNames.home)
+                                router.push(.safebox)
+                            },
+                            ToolItem(icon: "arrow.triangle.2.circlepath", title: "Converter", color: Brand.catDocs) {
+                                AnalyticsService.openFeature(.converter, itemId: "tool_converter", sourceScreen: ScreenNames.home)
+                                router.push(.converter)
+                            },
+                            ToolItem(icon: "sparkles", title: "Clean", color: Brand.catPink) {
+                                AnalyticsService.openFeature(.cleaner, itemId: "tool_clean", sourceScreen: ScreenNames.home)
+                                router.push(.clean)
+                            },
+                            ToolItem(icon: "music.note", title: "Music", color: Brand.catMusic) {
+                                AnalyticsService.openFeature(.player, itemId: "tool_music", sourceScreen: ScreenNames.home)
+                                router.tab = .player
+                            },
+                            ToolItem(icon: "film.fill", title: "Videos", color: Brand.catVideo) {
+                                AnalyticsService.openFeature(.player, itemId: "tool_videos", sourceScreen: ScreenNames.home)
+                                router.push(.category(.videos))
+                            },
+                            ToolItem(icon: "clock.arrow.circlepath", title: "History", color: Brand.catDownload) {
+                                AnalyticsService.click("tool_history", screen: ScreenNames.home, ["content_type": "card", "feature_category": "general_navigation"])
+                                router.push(.history)
+                            }
                         ])
                     }
                     StorageCard { AnalyticsService.click("storage_card", screen: "home"); router.tab = .files }
@@ -74,12 +98,12 @@ struct HomeView: View {
             HStack {
                 Spacer()
                 bigAction("Send", icon: "arrow.up") {
-                    AnalyticsService.click("send", screen: "home")
+                    AnalyticsService.openFeature(.fileTransfer, itemId: "btn_send", sourceScreen: ScreenNames.home)
                     selection.clear(); router.push(.send)
                 }
                 Spacer()
                 bigAction("Receive", icon: "arrow.down") {
-                    AnalyticsService.click("receive", screen: "home")
+                    AnalyticsService.openFeature(.fileTransfer, itemId: "btn_receive", sourceScreen: ScreenNames.home)
                     router.push(.receive(group: false))
                 }
                 Spacer()
@@ -285,27 +309,57 @@ struct ToolsView: View {
                 }
                 section("Transfer", [
                     ToolItem(icon: "arrow.up", title: "Send", color: Brand.catApps) {
-                        AnalyticsService.click("tool_send", screen: "tools")
+                        AnalyticsService.openFeature(.fileTransfer, itemId: "tool_send", sourceScreen: ScreenNames.tools)
                         selection.clear(); router.push(.send)
                     },
                     ToolItem(icon: "arrow.down", title: "Receive", color: Brand.catPhoto) {
-                        AnalyticsService.click("tool_receive", screen: "tools")
+                        AnalyticsService.openFeature(.fileTransfer, itemId: "tool_receive", sourceScreen: ScreenNames.tools)
                         router.push(.receive(group: false))
                     },
-                    ToolItem(icon: "person.3.fill", title: "Group share", color: Brand.catVideo) { AnalyticsService.click("tool_group_share", screen: "tools"); router.push(.group) },
-                    ToolItem(icon: "desktopcomputer", title: "Connect PC", color: Brand.catApps) { AnalyticsService.click("tool_connect_pc", screen: "tools"); router.push(.pc) },
-                    ToolItem(icon: "clock.arrow.circlepath", title: "History", color: Brand.catDocs) { AnalyticsService.click("tool_history", screen: "tools"); router.push(.history) }
+                    ToolItem(icon: "person.3.fill", title: "Group share", color: Brand.catVideo) {
+                        AnalyticsService.openFeature(.groupShare, itemId: "tool_group_share", sourceScreen: ScreenNames.tools)
+                        router.push(.group)
+                    },
+                    ToolItem(icon: "desktopcomputer", title: "Connect PC", color: Brand.catApps) {
+                        AnalyticsService.openFeature(.pcShare, itemId: "tool_connect_pc", sourceScreen: ScreenNames.tools)
+                        router.push(.pc)
+                    },
+                    ToolItem(icon: "clock.arrow.circlepath", title: "History", color: Brand.catDocs) {
+                        AnalyticsService.click("tool_history", screen: ScreenNames.tools, ["content_type": "card"])
+                        router.push(.history)
+                    }
                 ])
                 section("Media", [
-                    ToolItem(icon: "music.note", title: "Music", color: Brand.catPink) { AnalyticsService.click("tool_music", screen: "tools"); router.tab = .player },
-                    ToolItem(icon: "film.fill", title: "Videos", color: Brand.catVideo) { AnalyticsService.click("tool_videos", screen: "tools"); router.push(.category(.videos)) },
-                    ToolItem(icon: "arrow.triangle.2.circlepath", title: "Converter", color: Brand.catDocs) { AnalyticsService.click("tool_converter", screen: "tools"); router.push(.converter) }
+                    ToolItem(icon: "music.note", title: "Music", color: Brand.catPink) {
+                        AnalyticsService.openFeature(.player, itemId: "tool_music", sourceScreen: ScreenNames.tools)
+                        router.tab = .player
+                    },
+                    ToolItem(icon: "film.fill", title: "Videos", color: Brand.catVideo) {
+                        AnalyticsService.openFeature(.player, itemId: "tool_videos", sourceScreen: ScreenNames.tools)
+                        router.push(.category(.videos))
+                    },
+                    ToolItem(icon: "arrow.triangle.2.circlepath", title: "Converter", color: Brand.catDocs) {
+                        AnalyticsService.openFeature(.converter, itemId: "tool_converter", sourceScreen: ScreenNames.tools)
+                        router.push(.converter)
+                    }
                 ])
                 section("Files", [
-                    ToolItem(icon: "folder.fill", title: "Browse", color: Brand.catCyan) { AnalyticsService.click("tool_browse", screen: "tools"); router.push(.browser(AppFiles.documents)) },
-                    ToolItem(icon: "sparkles", title: "Clean", color: Brand.catPdf) { AnalyticsService.click("tool_clean", screen: "tools"); router.push(.clean) },
-                    ToolItem(icon: "lock.fill", title: "Safebox", color: Brand.catSafe) { AnalyticsService.click("tool_safebox", screen: "tools"); router.push(.safebox) },
-                    ToolItem(icon: "externaldrive.fill", title: "Large files", color: Brand.catDownload) { AnalyticsService.click("tool_large_files", screen: "tools"); router.push(.largeFiles) }
+                    ToolItem(icon: "folder.fill", title: "Browse", color: Brand.catCyan) {
+                        AnalyticsService.openFeature(.files, itemId: "tool_browse", sourceScreen: ScreenNames.tools)
+                        router.push(.browser(AppFiles.documents))
+                    },
+                    ToolItem(icon: "sparkles", title: "Clean", color: Brand.catPdf) {
+                        AnalyticsService.openFeature(.cleaner, itemId: "tool_clean", sourceScreen: ScreenNames.tools)
+                        router.push(.clean)
+                    },
+                    ToolItem(icon: "lock.fill", title: "Safebox", color: Brand.catSafe) {
+                        AnalyticsService.openFeature(.safebox, itemId: "tool_safebox", sourceScreen: ScreenNames.tools)
+                        router.push(.safebox)
+                    },
+                    ToolItem(icon: "externaldrive.fill", title: "Large files", color: Brand.catDownload) {
+                        AnalyticsService.openFeature(.files, itemId: "tool_large_files", sourceScreen: ScreenNames.tools)
+                        router.push(.largeFiles)
+                    }
                 ])
                 AdBanner()
             }

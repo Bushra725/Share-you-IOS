@@ -307,10 +307,23 @@ final class TransferManager: ObservableObject {
             "total_bytes": AnalyticsService.bytes(total),
             "devices": targets.count
         ])
+        let category: AnalyticsService.FeatureCategory = session.group ? .groupShare : .fileTransfer
+        AnalyticsService.featureStart(category, sourceScreen: AnalyticsService.currentScreen)
+        AnalyticsService.featureStep(category, stepName: "file_selected")
         guard !targets.isEmpty else {
             session.error = String(localized: "No device connected")
+            AnalyticsService.featureComplete(
+                category,
+                status: "failed",
+                errorReason: "no_device_connected",
+                itemCount: list.count,
+                dataSizeMb: AnalyticsService.mb(fromBytes: total),
+                outputAction: "none",
+                dataTypes: "mixed"
+            )
             return
         }
+        AnalyticsService.featureStep(category, stepName: "transfer_started")
         let premium = StoreService.shared.isPremium
         var blocked = false
         for share in list {
@@ -414,6 +427,19 @@ final class TransferManager: ObservableObject {
             $0.error = error
         }
         AnalyticsService.log(.transferFailed, ["reason": String(error.prefix(100))])
+        let category: AnalyticsService.FeatureCategory = session.group ? .groupShare : .fileTransfer
+        AnalyticsService.featureStep(category, stepName: "transfer_failed")
+        let stillActive = items.contains { $0.status == .active }
+        if !stillActive {
+            AnalyticsService.featureComplete(
+                category,
+                status: "failed",
+                errorReason: error,
+                itemCount: finishedCount,
+                outputAction: "none",
+                dataTypes: "mixed"
+            )
+        }
     }
 
     func markSent(_ item: TransferItem) {
@@ -470,6 +496,20 @@ final class TransferManager: ObservableObject {
             "direction": sent ? "send" : "receive",
             "bytes": AnalyticsService.bytes(bytes)
         ])
+        let category: AnalyticsService.FeatureCategory = session.group ? .groupShare : .fileTransfer
+        AnalyticsService.featureStep(category, stepName: sent ? "file_sent" : "file_received")
+        let stillActive = items.contains { $0.status == .active }
+        if !stillActive {
+            let totalBytes = items.reduce(Int64(0)) { $0 + $1.size }
+            AnalyticsService.featureComplete(
+                category,
+                status: "success",
+                itemCount: finishedCount,
+                dataSizeMb: AnalyticsService.mb(fromBytes: totalBytes),
+                outputAction: "transfer_done",
+                dataTypes: "mixed"
+            )
+        }
         Task { await FirestoreService.shared.addTransferStats(sent: sent, bytes: bytes) }
         PushService.shared.askAfterFirstTaskIfNeeded()
     }

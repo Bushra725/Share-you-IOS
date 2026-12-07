@@ -22,9 +22,26 @@ enum AnalyticsService {
     private static var sessionEngaged = false
     private static var onboardingStartedAt: Date?
     private static var bootstrapped = false
+    /// Active feature funnels: feature_category → start time (for `duration_sec`).
+    private static var featureStartedAt: [String: Date] = [:]
+    private static var featureStepIndex: [String: Int] = [:]
 
     /// Session gap after which Firebase starts a new session (`session_start`).
     private static let sessionTimeoutSec: TimeInterval = 30 * 60
+
+    /// Canonical feature categories used in the sheet funnel.
+    enum FeatureCategory: String {
+        case fileTransfer = "file_transfer"
+        case groupShare = "group_share"
+        case pcShare = "pc_share"
+        case converter = "converter"
+        case cleaner = "cleaner"
+        case safebox = "safebox"
+        case player = "player"
+        case files = "files"
+        case premium = "premium"
+        case generalNavigation = "general_navigation"
+    }
 
     enum Event: String {
         case tutorialBegin = "tutorial_begin"
@@ -269,6 +286,107 @@ enum AnalyticsService {
         legacy["screen_name"] = screenName
         legacy["button_id"] = item
         log("ui_click", legacy)
+    }
+
+    // MARK: - Feature funnel (feature_start → feature_step_progress → feature_complete)
+
+    /// Opening a core tool. Pair with `featureStep` then `featureComplete` in the same flow.
+    static func featureStart(
+        _ category: FeatureCategory,
+        sourceScreen: String? = nil
+    ) {
+        let cat = category.rawValue
+        featureStartedAt[cat] = Date()
+        featureStepIndex[cat] = 0
+        let rawSource = sourceScreen ?? (previousScreen == "none" ? currentScreen : previousScreen)
+        let source = ScreenNames.resolve(rawSource)
+        log(.featureStart, [
+            "feature_category": cat,
+            "source_screen": source
+        ])
+        Log.d("feature_start \(cat) from \(source)")
+    }
+
+    /// Convenience: `select_content` for the tap + `feature_start` for the tool open.
+    static func openFeature(
+        _ category: FeatureCategory,
+        itemId: String,
+        sourceScreen: String? = nil,
+        contentType: String = "card"
+    ) {
+        let screen = sourceScreen ?? currentScreen
+        click(itemId, screen: screen, [
+            "content_type": contentType,
+            "feature_category": category.rawValue,
+            "selection_value": "none"
+        ])
+        featureStart(category, sourceScreen: screen)
+    }
+
+    /// Milestone inside an open feature (`file_selected`, `processing_started`, …).
+    @discardableResult
+    static func featureStep(
+        _ category: FeatureCategory,
+        stepName: String,
+        stepNumber: Int? = nil
+    ) -> Int {
+        let cat = category.rawValue
+        let next: Int
+        if let stepNumber {
+            next = stepNumber
+            featureStepIndex[cat] = stepNumber
+        } else {
+            let current = featureStepIndex[cat] ?? 0
+            next = current + 1
+            featureStepIndex[cat] = next
+        }
+        // Ensure a funnel exists even if start was missed.
+        if featureStartedAt[cat] == nil { featureStartedAt[cat] = Date() }
+        log(.featureStepProgress, [
+            "feature_category": cat,
+            "step_number": next,
+            "step_name": String(stepName.prefix(100))
+        ])
+        return next
+    }
+
+    /// End of a feature run. Clears the active funnel timer for that category.
+    static func featureComplete(
+        _ category: FeatureCategory,
+        status: String,
+        errorReason: String = "none",
+        itemCount: Int = 0,
+        dataSizeMb: Double = 0,
+        outputAction: String = "none",
+        dataTypes: String = "mixed",
+        durationSec: Int? = nil
+    ) {
+        let cat = category.rawValue
+        let duration: Int
+        if let durationSec {
+            duration = max(0, durationSec)
+        } else if let start = featureStartedAt[cat] {
+            duration = max(0, Int(Date().timeIntervalSince(start)))
+        } else {
+            duration = 0
+        }
+        featureStartedAt[cat] = nil
+        featureStepIndex[cat] = nil
+        log(.featureComplete, [
+            "feature_category": cat,
+            "status": status,
+            "duration_sec": duration,
+            "error_reason": String(errorReason.prefix(100)),
+            "data_size_mb": (dataSizeMb * 100).rounded() / 100,
+            "output_action": outputAction,
+            "data_types": dataTypes,
+            "item_count": itemCount
+        ])
+        Log.d("feature_complete \(cat) status=\(status) \(duration)s")
+    }
+
+    static func mb(fromBytes bytes: Int64) -> Double {
+        Double(max(0, bytes)) / (1024.0 * 1024.0)
     }
 
     // MARK: - Onboarding (tutorial_begin / onboarding_step / tutorial_complete)

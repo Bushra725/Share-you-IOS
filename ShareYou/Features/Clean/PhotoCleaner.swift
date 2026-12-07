@@ -118,6 +118,7 @@ final class PhotoCleaner: ObservableObject {
             "screenshots": screenshots.count,
             "large_videos": largeVideos.count
         ])
+        AnalyticsService.featureStep(.cleaner, stepName: "scan_completed")
     }
 
     nonisolated private static func list(_ r: PHFetchResult<PHAsset>) -> [PHAsset] {
@@ -192,10 +193,28 @@ final class PhotoCleaner: ObservableObject {
         do {
             try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets) }
             AnalyticsService.log(.cleanDelete, ["count": ids.count, "bytes": AnalyticsService.bytes(bytes)])
+            AnalyticsService.featureStep(.cleaner, stepName: "delete_started")
+            AnalyticsService.featureComplete(
+                .cleaner,
+                status: "success",
+                itemCount: ids.count,
+                dataSizeMb: AnalyticsService.mb(fromBytes: bytes),
+                outputAction: "saved_to_device",
+                dataTypes: "photos_videos"
+            )
             AdsManager.shared.markTaskDone()
             await scan()
             return true
         } catch {
+            AnalyticsService.featureComplete(
+                .cleaner,
+                status: "failed",
+                errorReason: error.localizedDescription,
+                itemCount: ids.count,
+                dataSizeMb: AnalyticsService.mb(fromBytes: bytes),
+                outputAction: "none",
+                dataTypes: "photos_videos"
+            )
             return false
         }
     }

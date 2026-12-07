@@ -219,6 +219,15 @@ final class Vault: ObservableObject {
         entries.insert(VaultEntry(id: id, name: fileName, mime: FileUtils.mimeOf(fileName), size: size, added: Date()), at: 0)
         try saveIndex()
         AnalyticsService.log(.vaultAdd)
+        AnalyticsService.featureStep(.safebox, stepName: "file_added")
+        AnalyticsService.featureComplete(
+            .safebox,
+            status: "success",
+            itemCount: 1,
+            dataSizeMb: AnalyticsService.mb(fromBytes: size),
+            outputAction: "saved_to_device",
+            dataTypes: FileUtils.categoryOf(mime: FileUtils.mimeOf(fileName), name: fileName).rawValue
+        )
     }
 
     /// Decrypts to a temporary file for viewing. Temp files are wiped when the Safebox locks.
@@ -240,6 +249,15 @@ final class Vault: ObservableObject {
         try FileManager.default.moveItem(at: temp, to: dest)
         delete(entry)
         AnalyticsService.log(.vaultRestore)
+        AnalyticsService.featureStep(.safebox, stepName: "file_restored")
+        AnalyticsService.featureComplete(
+            .safebox,
+            status: "success",
+            itemCount: 1,
+            dataSizeMb: AnalyticsService.mb(fromBytes: entry.size),
+            outputAction: "saved_to_device",
+            dataTypes: FileUtils.categoryOf(mime: entry.mime, name: entry.name).rawValue
+        )
         return dest
     }
 

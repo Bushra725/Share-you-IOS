@@ -56,8 +56,17 @@ final class PcShare: ObservableObject {
             RunLoop.main.add(t, forMode: .common)
             refresher = t
             AnalyticsService.log(.pcStart)
+            AnalyticsService.featureStart(.pcShare, sourceScreen: ScreenNames.pc)
+            AnalyticsService.featureStep(.pcShare, stepName: "server_started")
         } catch {
             self.error = String(localized: "Could not open the PC page. \(error.localizedDescription)")
+            AnalyticsService.featureComplete(
+                .pcShare,
+                status: "failed",
+                errorReason: error.localizedDescription,
+                outputAction: "none",
+                dataTypes: "mixed"
+            )
         }
     }
 
@@ -119,6 +128,15 @@ final class PcShare: ObservableObject {
         incoming.removeAll { $0.name == name }
         received.append(ShareItem(url: url, name: name, size: size))
         AnalyticsService.log(.pcUpload, ["bytes": AnalyticsService.bytes(size)])
+        AnalyticsService.featureStep(.pcShare, stepName: "file_received")
+        AnalyticsService.featureComplete(
+            .pcShare,
+            status: "success",
+            itemCount: 1,
+            dataSizeMb: AnalyticsService.mb(fromBytes: size),
+            outputAction: "saved_to_device",
+            dataTypes: "mixed"
+        )
         HistoryStore.shared.add(name: name, size: size, mime: FileUtils.mimeOf(name), sent: false, peer: "PC", url: url)
         LocalNotificationService.shared.fileReceived(name: name, from: "PC")
         transfersDone += 1
@@ -132,6 +150,14 @@ final class PcShare: ObservableObject {
         if msg.hasPrefix(String(localized: "PC downloaded")) {
             transfersDone += 1
             AnalyticsService.log(.pcDownload)
+            AnalyticsService.featureStep(.pcShare, stepName: "file_sent")
+            AnalyticsService.featureComplete(
+                .pcShare,
+                status: "success",
+                itemCount: 1,
+                outputAction: "transfer_done",
+                dataTypes: "mixed"
+            )
         }
     }
 

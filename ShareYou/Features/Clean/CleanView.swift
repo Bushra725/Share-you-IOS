@@ -55,8 +55,12 @@ struct CleanView: View {
         }
         .navigationTitle(Text("Clean"))
         .task {
+            AnalyticsService.featureStart(.cleaner, sourceScreen: ScreenNames.clean)
             await cleaner.refreshJunk()
-            if cleaner.status == .authorized || cleaner.status == .limited, !cleaner.scanned { await cleaner.scan() }
+            if cleaner.status == .authorized || cleaner.status == .limited, !cleaner.scanned {
+                AnalyticsService.featureStep(.cleaner, stepName: "scan_started")
+                await cleaner.scan()
+            }
         }
         .onDisappear { ads.tryShow(.cleanExit) }
         .safeAreaInset(edge: .bottom) {

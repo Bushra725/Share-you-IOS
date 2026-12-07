@@ -26,7 +26,13 @@ final class ConverterViewModel: ObservableObject {
         report = nil
         progress = 0
         defer { running = false }
-        AnalyticsService.log(.convertStart, ["op": op.rawValue, "count": max(inputs.count, op.input == .text ? 1 : 0), "batch": batch ? 1 : 0])
+        let itemCount = max(inputs.count, op.input == .text ? 1 : 0)
+        AnalyticsService.log(.convertStart, ["op": op.rawValue, "count": itemCount, "batch": batch ? 1 : 0])
+        // Same funnel: start → step(s) → complete
+        AnalyticsService.featureStart(.converter, sourceScreen: ScreenNames.convertJob)
+        AnalyticsService.featureStep(.converter, stepName: "file_selected")
+        AnalyticsService.featureStep(.converter, stepName: "processing_started")
+        let bytesIn = inputs.reduce(Int64(0)) { $0 + FileUtils.fileSize($1) }
         do {
             switch op.input {
             case .text:
@@ -58,6 +64,14 @@ final class ConverterViewModel: ObservableObject {
             }
             progress = 1
             AnalyticsService.log(.convertDone, ["op": op.rawValue, "count": inputs.count])
+            AnalyticsService.featureComplete(
+                .converter,
+                status: "success",
+                itemCount: max(outputs.count, itemCount),
+                dataSizeMb: AnalyticsService.mb(fromBytes: bytesIn),
+                outputAction: "saved_to_device",
+                dataTypes: op.rawValue
+            )
             AdsManager.shared.markTaskDone()
             LocalNotificationService.shared.taskFinished(
                 String(localized: "Conversion finished"),
@@ -66,6 +80,15 @@ final class ConverterViewModel: ObservableObject {
         } catch {
             self.error = error.localizedDescription
             AnalyticsService.log(.convertFailed, ["op": op.rawValue, "reason": error.localizedDescription])
+            AnalyticsService.featureComplete(
+                .converter,
+                status: "failed",
+                errorReason: error.localizedDescription,
+                itemCount: itemCount,
+                dataSizeMb: AnalyticsService.mb(fromBytes: bytesIn),
+                outputAction: "none",
+                dataTypes: op.rawValue
+            )
         }
     }
 }
