@@ -15,7 +15,7 @@ struct PlayerTabView: View {
         }
         .navigationTitle(Text("Player"))
         .background(Brand.background)
-        .trackScreen("player")
+        .trackScreen(ScreenNames.player, entryMethod: "bottom_nav", featureCategory: "player")
         .onChange(of: tab) { value in
             AnalyticsService.click(value == 0 ? "tab_music" : "tab_videos", screen: "player")
         }
@@ -208,7 +208,7 @@ struct NowPlayingView: View {
         }
         .padding()
         .presentationDragIndicator(.hidden)
-        .trackScreen("now_playing")
+        .trackScreen(ScreenNames.nowPlaying, entryMethod: "navigation", featureCategory: "player")
     }
 }
 

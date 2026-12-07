@@ -49,7 +49,7 @@ struct SplashView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("Share you"))
-        .trackScreen("splash")
+        .trackScreen(ScreenNames.splash, entryMethod: "cold_launch", featureCategory: "general_navigation")
         .task { await runIntro() }
     }
 

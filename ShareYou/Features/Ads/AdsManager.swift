@@ -453,6 +453,12 @@ final class AdsManager: NSObject, ObservableObject {
         actionsSinceAd = 0
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "interstitial", "placement": "fullscreen"])
+        AnalyticsService.customAds(
+            placement: "fullscreen",
+            adStatus: "shown",
+            adFormat: "interstitial",
+            featureCategory: ScreenNames.featureCategory(for: AnalyticsService.currentScreen)
+        )
         Log.d("Interstitial presenting")
         // Google SwiftUI samples present with nil root; falls back to key window.
         ad.present(from: UIHelpers.topViewController())
@@ -566,6 +572,12 @@ final class AdsManager: NSObject, ObservableObject {
         lastShown = Date()
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "app_open", "placement": "splash"])
+        AnalyticsService.customAds(
+            placement: "splash",
+            adStatus: "shown",
+            adFormat: "app_open",
+            featureCategory: "general_navigation"
+        )
         Log.d("App-open presenting")
         ad.present(from: UIHelpers.topViewController())
     }
@@ -612,6 +624,12 @@ final class AdsManager: NSObject, ObservableObject {
         showingFullScreen = true
         ad.fullScreenContentDelegate = self
         AnalyticsService.log(.adShow, ["ad_format": "rewarded", "placement": "premium_unlock"])
+        AnalyticsService.customAds(
+            placement: "premium_unlock",
+            adStatus: "shown",
+            adFormat: "rewarded",
+            featureCategory: "premium"
+        )
         ad.present(from: UIHelpers.topViewController()) { [weak self] in
             Task { @MainActor in self?.rewardEarned = true }
         }

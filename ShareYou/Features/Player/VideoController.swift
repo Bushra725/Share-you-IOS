@@ -157,7 +157,7 @@ struct VideoPlayerScreen: View {
                 await video.load(source)
             }
             .onDisappear { video.closed() }
-            .trackScreen("video_player")
+            .trackScreen(ScreenNames.videoPlayer, entryMethod: "navigation", featureCategory: "player")
     }
 }
 

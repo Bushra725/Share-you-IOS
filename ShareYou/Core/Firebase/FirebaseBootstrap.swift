@@ -20,8 +20,9 @@ enum FirebaseBootstrap {
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
         Crashlytics.crashlytics().setCustomValue(AppConfig.version, forKey: "app_version")
 
-        // 4. Analytics — no IDFA is read unless the user allows tracking (ATT).
+        // 4. Analytics — enable collection so automatic first_open / session_start / app_update fire.
         Analytics.setAnalyticsCollectionEnabled(true)
+        AnalyticsService.bootstrapLifecycle()
         AnrMonitor.shared.start()
 
         // 5. In-App Messaging — suppressed until first UI is ready (see AppContainer).

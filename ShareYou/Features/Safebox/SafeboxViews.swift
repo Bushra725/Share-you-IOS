@@ -168,7 +168,7 @@ struct VaultUnlockView: View {
                 await tryBiometrics(automatic: true)
             }
         }
-        .sheet(isPresented: $showRecovery) { RecoveryView().trackScreen("safebox_reset_pin") }
+        .sheet(isPresented: $showRecovery) { RecoveryView().trackScreen(ScreenNames.safeboxResetPin, featureCategory: "safebox") }
     }
 
     private func tryBiometrics(automatic: Bool) async {
@@ -381,7 +381,7 @@ struct VaultContentView: View {
                 tick += 1
             }
         }
-        .sheet(isPresented: $showSettings) { VaultSettingsView().trackScreen("safebox_settings") }
+        .sheet(isPresented: $showSettings) { VaultSettingsView().trackScreen(ScreenNames.safeboxSettings, featureCategory: "safebox") }
         .fullScreenCover(item: $preview, onDismiss: { vault.suppressAutoLock = false }) { url in
             QuickLookView(urls: [url]).ignoresSafeArea()
         }

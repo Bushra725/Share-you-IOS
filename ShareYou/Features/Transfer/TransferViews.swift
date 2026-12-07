@@ -187,7 +187,7 @@ struct LocalFilePicker: View {
             AnalyticsService.click("done", screen: "local_file_picker", ["count": selection.items.count])
             dismiss()
         } } }
-        .trackScreen("local_file_picker")
+        .trackScreen(ScreenNames.localPicker, featureCategory: "file_transfer")
         .task {
             files = await FileScanner.allFiles()
             loading = false
@@ -523,7 +523,7 @@ struct TransferSessionView: View {
             guard !embedded else { return }
             if transfer.finishedCount > 0 { ads.tryShow(group ? .groupDone : .transferDone) }
         }
-        .trackScreen("transfer_session")
+        .trackScreen(ScreenNames.transfer, featureCategory: "file_transfer")
     }
 
     private var header: some View {

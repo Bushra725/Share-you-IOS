@@ -108,7 +108,7 @@ struct PaywallView: View {
             .task { if store.products.isEmpty { await store.loadProducts() } }
             .onDisappear { InAppMessagingService.trigger("paywall_dismissed") }
         }
-        .trackScreen("premium")
+        .trackScreen(ScreenNames.premium, entryMethod: "paywall", featureCategory: "premium")
     }
 
     private var plans: some View {

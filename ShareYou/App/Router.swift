@@ -5,11 +5,11 @@ enum AppTab: Hashable {
 
     var analyticsName: String {
         switch self {
-        case .home: return "home"
-        case .files: return "files"
-        case .player: return "player"
-        case .tools: return "tools"
-        case .me: return "me"
+        case .home: return ScreenNames.home
+        case .files: return ScreenNames.files
+        case .player: return ScreenNames.player
+        case .tools: return ScreenNames.tools
+        case .me: return ScreenNames.me
         }
     }
 }
@@ -22,26 +22,26 @@ enum Route: Hashable {
     case category(FileCategory), browser(URL), largeFiles
     case music, videos
 
-    /// Stable `screen_view` name shared with the Android route names.
+    /// Stable `screen_view` name shared with Android `ScreenNames`.
     var analyticsName: String {
         switch self {
-        case .send: return "send_select"
-        case .receive: return "receive"
-        case .group: return "group_share"
-        case .connect: return "connect"
-        case .pc: return "connect_pc"
-        case .history: return "history"
-        case .settings: return "settings"
-        case .account: return "account"
-        case .about: return "about"
-        case .safebox: return "safebox"
-        case .converter: return "converter"
-        case .clean: return "clean"
-        case .category: return "file_category"
-        case .browser: return "file_browser"
-        case .largeFiles: return "large_files"
-        case .music: return "music"
-        case .videos: return "videos"
+        case .send: return ScreenNames.send
+        case .receive: return ScreenNames.receive
+        case .group: return ScreenNames.group
+        case .connect: return ScreenNames.connect
+        case .pc: return ScreenNames.pc
+        case .history: return ScreenNames.history
+        case .settings: return ScreenNames.settings
+        case .account: return ScreenNames.account
+        case .about: return ScreenNames.about
+        case .safebox: return ScreenNames.safebox
+        case .converter: return ScreenNames.converter
+        case .clean: return ScreenNames.clean
+        case .category: return ScreenNames.category
+        case .browser: return ScreenNames.browser
+        case .largeFiles: return ScreenNames.largeFiles
+        case .music: return ScreenNames.music
+        case .videos: return ScreenNames.videos
         }
     }
 }
@@ -86,6 +86,10 @@ final class Router: ObservableObject {
 
     func paywall(source: String = "app") {
         AnalyticsService.log(.paywallView, ["source": source])
+        AnalyticsService.log(.viewPromotion, [
+            "promotion_name": "pro_paywall_v1",
+            "creative_slot": source
+        ])
         showPaywall = true
     }
 

@@ -122,7 +122,7 @@ struct ConverterView: View {
         }
         .navigationTitle(Text("Converter"))
         .sheet(item: $vm.op) { op in
-            NavigationStack { jobView(op).trackScreen("convert_job") }
+            NavigationStack { jobView(op).trackScreen(ScreenNames.convertJob, featureCategory: "converter") }
         }
         .sheet(isPresented: $showUnlock) {
             UnlockSheet(title: "Batch mode", message: "Convert many files in one go. Watch one short video to unlock it until midnight.",

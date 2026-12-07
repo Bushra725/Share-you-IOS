@@ -199,6 +199,16 @@ final class StoreService: ObservableObject {
         let wasPremium = isPremium
         isPremium = entitlement != .none
         CrashReporter.log("premium=\(isPremium)")
+        let tier: String
+        switch entitlement {
+        case .none: tier = "free"
+        case .debug: tier = "pro_debug"
+        case .adTemp: tier = "trial_active"
+        case .monthly: tier = "pro_monthly"
+        case .yearly: tier = "pro_yearly"
+        case .lifetime: tier = "pro_lifetime"
+        }
+        AnalyticsService.setSubscriptionUserProperties(tier: tier, isPaying: isPremium && entitlement != .debug)
         // Turning Premium off must re-enable banners / app-open immediately.
         if wasPremium != isPremium {
             AdsManager.shared.applyRemoteLimits()

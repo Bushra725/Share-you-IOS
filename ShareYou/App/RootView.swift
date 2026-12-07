@@ -61,8 +61,12 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             withAnimation(.easeOut(duration: 0.25)) { introSplash = false }
         }
-        .onAppear { AnalyticsService.screen(router.tab.analyticsName) }
-        .onChange(of: router.tab) { tab in AnalyticsService.screen(tab.analyticsName) }
+        .onAppear {
+            AnalyticsService.screen(router.tab.analyticsName, entryMethod: "bottom_nav", featureCategory: "general_navigation")
+        }
+        .onChange(of: router.tab) { tab in
+            AnalyticsService.screen(tab.analyticsName, entryMethod: "bottom_nav", featureCategory: "general_navigation")
+        }
         .preferredColorScheme(prefs.colorScheme)
         .sheet(isPresented: $router.showPaywall) { PaywallView() }
         .fullScreenCover(item: $video.presented) { _ in VideoPlayerScreen() }
@@ -125,7 +129,9 @@ struct RootView: View {
             case .videos: CategoryFilesView(category: .videos)
             }
         }
-        .onAppear { AnalyticsService.screen(route.analyticsName) }
+        .onAppear {
+            AnalyticsService.screen(route.analyticsName, entryMethod: "navigation")
+        }
     }
 }
 
@@ -148,7 +154,7 @@ struct ForceUpdateView: View {
             .padding(32)
         }
         .onAppear { AnalyticsService.log(.forceUpdateShown, ["required": 1]) }
-        .trackScreen("force_update")
+        .trackScreen(ScreenNames.forceUpdate, entryMethod: "forced")
     }
 }
 
@@ -157,6 +163,9 @@ struct OnboardingView: View {
     @State private var page = 0
     @State private var name = ""
     @State private var askingNotif = false
+    @State private var stepStartedAt = Date()
+    @State private var didBeginTutorial = false
+    @State private var reportedPage = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -168,7 +177,12 @@ struct OnboardingView: View {
             .animation(.easeInOut, value: page)
         }
         .interactiveDismissDisabled()
-        .trackScreen(page == 0 ? "onboarding" : "onboarding_notifications")
+        .onAppear { beginTutorialIfNeeded() }
+        .onChange(of: page) { newPage in
+            guard newPage != reportedPage else { return }
+            markStepTransition(from: reportedPage, to: newPage, userAction: newPage > reportedPage ? "next_clicked" : "swiped")
+            reportedPage = newPage
+        }
     }
 
     private var welcomePage: some View {
@@ -184,7 +198,11 @@ struct OnboardingView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 10) {
                         ForEach(0..<Prefs.avatars.count, id: \.self) { i in
                             Button {
-                                AnalyticsService.click("avatar_select", screen: "onboarding", ["avatar_index": i])
+                                AnalyticsService.click(
+                                    "avatar_select",
+                                    screen: ScreenNames.onboardingWelcome,
+                                    ["content_type": "chip", "selection_value": "\(i)", "avatar_index": i]
+                                )
                                 prefs.avatar = i
                             } label: {
                                 Text(Prefs.avatars[i]).font(.largeTitle)
@@ -208,7 +226,7 @@ struct OnboardingView: View {
                 Button {
                     let trimmed = name.trimmingCharacters(in: .whitespaces)
                     if !trimmed.isEmpty { prefs.deviceName = String(trimmed.prefix(24)) }
-                    AnalyticsService.click("onboarding_continue", screen: "onboarding")
+                    AnalyticsService.click("onboarding_continue", screen: ScreenNames.onboardingWelcome)
                     withAnimation { page = 1 }
                 } label: { Text("Continue").frame(maxWidth: .infinity) }
                 .buttonStyle(BrandButtonStyle())
@@ -232,12 +250,30 @@ struct OnboardingView: View {
                 .padding(.horizontal, 8)
             Spacer()
             Button {
-                AnalyticsService.click("notifications_allow", screen: "onboarding_notifications")
+                AnalyticsService.click("notifications_allow", screen: ScreenNames.onboardingNotifications)
                 askingNotif = true
                 Task {
-                    _ = await PushService.shared.requestPermission()
+                    AnalyticsService.permissionEvent(
+                        type: "notifications",
+                        status: "prompt_shown",
+                        screen: ScreenNames.onboardingNotifications,
+                        featureCategory: "onboarding",
+                        triggerSource: "onboarding_flow",
+                        requestAttempt: 1,
+                        popupType: "system_dialog"
+                    )
+                    let granted = await PushService.shared.requestPermission()
+                    AnalyticsService.permissionEvent(
+                        type: "notifications",
+                        status: granted ? "granted" : "denied",
+                        screen: ScreenNames.onboardingNotifications,
+                        featureCategory: "onboarding",
+                        triggerSource: "onboarding_flow",
+                        requestAttempt: 1,
+                        popupType: "system_dialog"
+                    )
                     askingNotif = false
-                    finishOnboarding()
+                    finishOnboarding(completionType: "completed_all_steps")
                 }
             } label: {
                 HStack {
@@ -249,9 +285,9 @@ struct OnboardingView: View {
             .buttonStyle(BrandButtonStyle())
             .disabled(askingNotif)
             Button {
-                AnalyticsService.click("notifications_not_now", screen: "onboarding_notifications")
+                AnalyticsService.click("notifications_not_now", screen: ScreenNames.onboardingNotifications)
                 Prefs.shared.pushAsked = true
-                finishOnboarding()
+                finishOnboarding(completionType: "skipped_early")
             } label: {
                 Text("Not now").frame(maxWidth: .infinity)
             }
@@ -261,8 +297,47 @@ struct OnboardingView: View {
         .padding(24)
     }
 
-    private func finishOnboarding() {
-        AnalyticsService.log(.tutorialComplete)
+    private func beginTutorialIfNeeded() {
+        guard !didBeginTutorial else { return }
+        didBeginTutorial = true
+        stepStartedAt = Date()
+        AnalyticsService.tutorialBegin(onboardingType: "first_launch_intro")
+        AnalyticsService.onboardingStep(
+            stepNumber: 1,
+            stepName: "welcome_profile",
+            userAction: "viewed",
+            timeSpentSec: 0
+        )
+    }
+
+    private func markStepTransition(from oldPage: Int, to newPage: Int, userAction: String) {
+        let spent = max(0, Int(Date().timeIntervalSince(stepStartedAt)))
+        let leavingName = oldPage == 0 ? "welcome_profile" : "notification_permission"
+        AnalyticsService.onboardingStep(
+            stepNumber: oldPage + 1,
+            stepName: leavingName,
+            userAction: userAction,
+            timeSpentSec: spent
+        )
+        stepStartedAt = Date()
+        let enteringName = newPage == 0 ? "welcome_profile" : "notification_permission"
+        AnalyticsService.onboardingStep(
+            stepNumber: newPage + 1,
+            stepName: enteringName,
+            userAction: "viewed",
+            timeSpentSec: 0
+        )
+    }
+
+    private func finishOnboarding(completionType: String) {
+        let spent = max(0, Int(Date().timeIntervalSince(stepStartedAt)))
+        AnalyticsService.onboardingStep(
+            stepNumber: 2,
+            stepName: "notification_permission",
+            userAction: completionType == "skipped_early" ? "skipped" : "next_clicked",
+            timeSpentSec: spent
+        )
+        AnalyticsService.tutorialComplete(completionType: completionType)
         prefs.onboarded = true
         AdsManager.shared.onOnboardingFinished()
     }
@@ -284,10 +359,24 @@ struct NotificationPermissionSheet: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button {
-                AnalyticsService.click("notifications_allow", screen: "notif_prompt")
+                AnalyticsService.click("notifications_allow", screen: ScreenNames.notifPrompt)
                 asking = true
                 Task {
-                    _ = await PushService.shared.requestPermission()
+                    AnalyticsService.permissionEvent(
+                        type: "notifications",
+                        status: "prompt_shown",
+                        screen: ScreenNames.notifPrompt,
+                        featureCategory: "onboarding",
+                        triggerSource: "post_onboarding_prompt"
+                    )
+                    let granted = await PushService.shared.requestPermission()
+                    AnalyticsService.permissionEvent(
+                        type: "notifications",
+                        status: granted ? "granted" : "denied",
+                        screen: ScreenNames.notifPrompt,
+                        featureCategory: "onboarding",
+                        triggerSource: "post_onboarding_prompt"
+                    )
                     asking = false
                     isPresented = false
                 }
@@ -300,7 +389,7 @@ struct NotificationPermissionSheet: View {
             .buttonStyle(BrandButtonStyle())
             .disabled(asking)
             Button {
-                AnalyticsService.click("notifications_not_now", screen: "notif_prompt")
+                AnalyticsService.click("notifications_not_now", screen: ScreenNames.notifPrompt)
                 Prefs.shared.pushAsked = true
                 isPresented = false
             } label: {
@@ -312,5 +401,6 @@ struct NotificationPermissionSheet: View {
         .padding(24)
         .presentationDetents([.medium])
         .interactiveDismissDisabled(asking)
+        .trackScreen(ScreenNames.notifPrompt, entryMethod: "sheet", featureCategory: "onboarding")
     }
 }
