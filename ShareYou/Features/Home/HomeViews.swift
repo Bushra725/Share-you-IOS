@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 #if DEBUG
 import FirebaseInstallations
-import FirebaseMessaging
 #endif
 
 // MARK: - Home
@@ -20,9 +19,6 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 hero
                 VStack(spacing: 16) {
-                    #if DEBUG
-                    HomeDebugChips()
-                    #endif
                     if !store.isPremium {
                         NativeAdCard()
                         PremiumBanner {
@@ -30,6 +26,10 @@ struct HomeView: View {
                             router.paywall(source: "home_banner")
                         }
                     }
+                    #if DEBUG
+                    // Temporary: FID / FIAM / interstitial cooldown (RC value, counts after ad close).
+                    HomeDebugChips()
+                    #endif
                     SectionCard {
                         Text("Quick tools").font(.headline).padding(.bottom, 8)
                         TileGrid(items: [
@@ -163,23 +163,24 @@ struct HomeView: View {
 }
 
 #if DEBUG
-/// Tiny transparent chips — FID / FCM / interstitial cooldown / FIAM (same as Android Home).
+/// Temporary home chips: FID, FIAM, interstitial cooldown (Remote Config only — no hardcoded timer).
 private struct HomeDebugChips: View {
+    @ObservedObject private var rc = RemoteConfigService.shared
     @State private var busy = false
     @State private var toast: String?
+    @State private var remainingLabel = "CD"
+    @State private var tick: Timer?
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             chip("FID") { await copyFID() }
-            chip("FCM") { await copyFCM() }
-            chip("ADS") { showAdsStatus() }
-            chip("CD") { showCooldown() }
-            chip("GO") { forceInterstitial() }
-            chip("AO") { forceAppOpen() }
-            chip("IAM") { await triggerIAM() }
+            chip("FIAM") { await triggerFIAM() }
+            chip(remainingLabel) { await tapCooldown() }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
+        .onAppear { startTicker() }
+        .onDisappear { tick?.invalidate(); tick = nil }
         .overlay(alignment: .bottom) {
             if let toast {
                 Text(toast)
@@ -204,11 +205,11 @@ private struct HomeDebugChips: View {
             }
         } label: {
             Text(label)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(Color.primary.opacity(0.28))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.clear)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.45))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.06), in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(busy)
@@ -217,8 +218,27 @@ private struct HomeDebugChips: View {
     private func flash(_ text: String) {
         toast = text
         Task {
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             if toast == text { toast = nil }
+        }
+    }
+
+    private func startTicker() {
+        tick?.invalidate()
+        refreshRemainingLabel()
+        tick = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            Task { @MainActor in refreshRemainingLabel() }
+        }
+    }
+
+    private func refreshRemainingLabel() {
+        let (cooldown, left) = AdsManager.shared.debugInterstitialCooldown()
+        if !rc.interstitialCooldownKnown {
+            remainingLabel = "CD·?"
+        } else if left > 0 {
+            remainingLabel = "CD·\(Int(ceil(left)))s"
+        } else {
+            remainingLabel = "CD·\(Int(cooldown))s"
         }
     }
 
@@ -226,66 +246,45 @@ private struct HomeDebugChips: View {
         do {
             let id = try await Installations.installations().installationID()
             UIPasteboard.general.string = id
-            flash("FID copied")
+            flash("FID copied — paste as FIAM test device")
             Log.d("FID=\(id)")
         } catch {
             flash("FID failed: \(error.localizedDescription)")
         }
     }
 
-    private func copyFCM() async {
-        do {
-            let token = try await Messaging.messaging().token()
-            Prefs.shared.fcmToken = token
-            UIPasteboard.general.string = token
-            flash("FCM copied")
-        } catch {
-            flash("FCM failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func showCooldown() {
-        let (cooldown, left) = AdsManager.shared.debugInterstitialCooldown()
-        let src = RemoteConfigService.shared.interstitialCooldownSource
-        let cdMs = Int(cooldown * 1000)
-        let leftMs = Int(left * 1000)
-        if cooldown <= 0 {
-            flash("Cooldown OFF (0ms, \(src)). Showing…")
-            _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
-        } else if left > 0 {
-            flash("Cooldown ON · \(leftMs)ms left of \(cdMs)ms (\(src))")
-            _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
-        } else {
-            flash("Cooldown clear (\(cdMs)ms, \(src)). Showing…")
-            _ = AdsManager.shared.debugTryInterstitialRespectingCooldown()
-        }
-    }
-
-    private func forceInterstitial() {
-        AdsManager.shared.debugForceInterstitial()
-        flash("Forced interstitial (cooldown reset)")
-    }
-
-    private func forceAppOpen() {
-        AdsManager.shared.debugForceAppOpen()
-        flash("App-open requested (sdkReady=\(AdsManager.shared.sdkReady))")
-    }
-
-    private func showAdsStatus() {
-        let a = AdsManager.shared
-        let s = StoreService.shared
-        let rc = RemoteConfigService.shared
-        flash("sdk=\(a.sdkReady) off=\(a.adsOff) prem=\(s.isPremium) rc=\(rc.adsEnabled) ban=\(AdConfig.usable(AdConfig.banner)) ao=\(AdConfig.usable(AdConfig.appOpen))")
-    }
-
-    private func triggerIAM() async {
+    private func triggerFIAM() async {
         do {
             let id = try await Installations.installations().installationID()
             UIPasteboard.general.string = id
             InAppMessagingService.debugTriggerTest()
-            flash("FID copied + fiam_test. Add as Test device in Console.")
+            flash("FIAM fiam_test + FID copied")
+            Log.d("FIAM test; FID=\(id)")
         } catch {
-            flash("IAM failed: \(error.localizedDescription)")
+            InAppMessagingService.debugTriggerTest()
+            flash("FIAM fiam_test (FID copy failed)")
+        }
+    }
+
+    /// Refresh Remote Config, then try an interstitial. Cooldown is Firebase-only and
+    /// starts when the previous full-screen ad is closed — e.g. RC=10s → next ad after 10s.
+    private func tapCooldown() async {
+        await RemoteConfigService.shared.forceRefresh()
+        AdsManager.shared.applyRemoteLimits()
+        let (cooldown, left) = AdsManager.shared.debugInterstitialCooldown()
+        let src = rc.interstitialCooldownSource
+        guard rc.interstitialCooldownKnown else {
+            flash("No RC cooldown yet — set interstitial_cooldown_ms/sec in Firebase")
+            return
+        }
+        let waited = AdsManager.shared.debugTryInterstitialRespectingCooldown()
+        refreshRemainingLabel()
+        if waited > 0 {
+            flash("RC cooldown \(Int(cooldown))s (\(src)) — \(Int(ceil(waited)))s left after last ad close. Ad queued.")
+        } else if cooldown <= 0 {
+            flash("RC cooldown 0s (\(src)) — showing interstitial now")
+        } else {
+            flash("RC cooldown \(Int(cooldown))s clear (\(src)) — showing interstitial")
         }
     }
 }

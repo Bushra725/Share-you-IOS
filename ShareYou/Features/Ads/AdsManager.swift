@@ -420,12 +420,22 @@ final class AdsManager: NSObject, ObservableObject {
         Log.d("debug: interstitial cooldown reset")
     }
 
+    /// Try an interstitial while still obeying the Firebase cooldown (counts from last ad close).
+    /// Returns remaining seconds if still cooling down; queues the ad to show when the timer hits 0.
     @discardableResult
     func debugTryInterstitialRespectingCooldown() -> TimeInterval {
         prefs.firstTaskDone = true
-        let left = debugInterstitialCooldown().remaining
-        if left > 0 { return left }
-        tryShow(.historyExit)
+        // Bypass the "2 actions since last ad" gate so CD testing only measures RC cooldown.
+        actionsSinceAd = max(actionsSinceAd, 2)
+        let left = cooldownRemaining()
+        interstitialPlacement = Place.historyExit.rawValue
+        pendingInterstitial = true
+        if left > 0 {
+            Log.d("debug: interstitial queued — RC cooldown \(String(format: "%.1f", left))s left (after ad close)")
+            scheduleFlush()
+            return left
+        }
+        showInterstitialNow()
         return 0
     }
 

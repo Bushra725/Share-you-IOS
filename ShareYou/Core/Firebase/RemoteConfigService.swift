@@ -73,8 +73,13 @@ final class RemoteConfigService: ObservableObject {
         Task { await refresh(reason: "foreground") }
     }
 
-    private func refresh(reason: String) async {
-        guard !fetching else { return }
+    /// Debug / manual: always fetch + activate so CD testing sees the latest Firebase cooldown.
+    func forceRefresh() async {
+        await refresh(reason: "force", allowConcurrent: true)
+    }
+
+    private func refresh(reason: String, allowConcurrent: Bool = false) async {
+        if fetching && !allowConcurrent { return }
         fetching = true
         defer { fetching = false }
         do {
@@ -83,6 +88,7 @@ final class RemoteConfigService: ObservableObject {
             Log.d("Remote Config \(reason) fetch status=\(status.rawValue) cooldown=\(interstitialCooldown)s source=\(interstitialCooldownSource)")
         } catch {
             Log.d("Remote Config \(reason) fetch failed: \(error.localizedDescription)")
+            apply()
         }
     }
 
