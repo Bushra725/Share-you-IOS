@@ -24,7 +24,7 @@ final class PhotoCleaner: ObservableObject {
     private var sizes: [String: Int64] = [:]
 
     func requestAccess() async {
-        status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        status = await PermissionTracker.photos(.readWrite, feature: "cleaner")
     }
 
     func size(of asset: PHAsset) -> Int64 {
@@ -112,6 +112,13 @@ final class PhotoCleaner: ObservableObject {
         progress = 1
         scanning = false
         scanned = true
+        AnalyticsService.log(.cleanScan, [
+            "duplicates": duplicates.count,
+            "similar": similar.count,
+            "screenshots": screenshots.count,
+            "large_videos": largeVideos.count
+        ])
+        AnalyticsService.featureStep(.cleaner, stepName: "scan_completed")
     }
 
     nonisolated private static func list(_ r: PHFetchResult<PHAsset>) -> [PHAsset] {
@@ -182,13 +189,32 @@ final class PhotoCleaner: ObservableObject {
         let ids = Array(selected)
         guard !ids.isEmpty else { return false }
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        let bytes = selectedBytes
         do {
             try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets) }
-            AnalyticsService.log(.cleanDone, ["count": ids.count])
+            AnalyticsService.log(.cleanDelete, ["count": ids.count, "bytes": AnalyticsService.bytes(bytes)])
+            AnalyticsService.featureStep(.cleaner, stepName: "delete_started")
+            AnalyticsService.featureComplete(
+                .cleaner,
+                status: "success",
+                itemCount: ids.count,
+                dataSizeMb: AnalyticsService.mb(fromBytes: bytes),
+                outputAction: "saved_to_device",
+                dataTypes: "photos_videos"
+            )
             AdsManager.shared.markTaskDone()
             await scan()
             return true
         } catch {
+            AnalyticsService.featureComplete(
+                .cleaner,
+                status: "failed",
+                errorReason: error.localizedDescription,
+                itemCount: ids.count,
+                dataSizeMb: AnalyticsService.mb(fromBytes: bytes),
+                outputAction: "none",
+                dataTypes: "photos_videos"
+            )
             return false
         }
     }
@@ -211,6 +237,8 @@ final class PhotoCleaner: ObservableObject {
     }
 
     func cleanJunk() {
+        let removed = junkBytes
+        AnalyticsService.log(.junkClean, ["bytes": AnalyticsService.bytes(removed)])
         let fm = FileManager.default
         for d in [fm.temporaryDirectory, fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]] {
             for item in (try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] {

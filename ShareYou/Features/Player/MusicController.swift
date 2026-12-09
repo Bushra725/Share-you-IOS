@@ -56,11 +56,15 @@ final class MusicController: ObservableObject {
         }
     }
 
+    /// Tracks started in the current player run (analytics item_count).
+    private var playedCount = 0
+
     func play(_ tracks: [Track], startAt: Int) {
         guard tracks.indices.contains(startAt) else { return }
         VideoController.shared.stop()
         queue = tracks
         index = startAt
+        AnalyticsService.log(.musicPlay, ["queue_size": tracks.count])
         load()
         resume()
     }
@@ -128,6 +132,11 @@ final class MusicController: ObservableObject {
         duration = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if AnalyticsService.isFeatureActive(.player) {
+            AnalyticsService.featureComplete(.player, status: "success", itemCount: playedCount,
+                                             outputAction: "music_played", dataTypes: "music")
+        }
+        playedCount = 0
         AdsManager.shared.tryShow(.audioExit)
     }
 
@@ -144,6 +153,7 @@ final class MusicController: ObservableObject {
     }
 
     private func load() {
+        playedCount += 1
         guard let t = current else { return }
         player.replaceCurrentItem(with: AVPlayerItem(url: t.url))
         position = 0
@@ -213,7 +223,7 @@ enum MusicLibrary {
 
     /// Songs synced to the iPhone's Music library (not Apple Music downloads, which are DRM-protected).
     static func libraryTracks() async -> [Track] {
-        let status = await withCheckedContinuation { c in MPMediaLibrary.requestAuthorization { c.resume(returning: $0) } }
+        let status = await PermissionTracker.musicLibrary()
         guard status == .authorized else { return [] }
         let songs = MPMediaQuery.songs().items ?? []
         return songs.compactMap { s in

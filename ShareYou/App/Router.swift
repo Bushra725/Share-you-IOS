@@ -1,6 +1,18 @@
 import SwiftUI
 
-enum AppTab: Hashable { case home, files, player, tools, me }
+enum AppTab: Hashable {
+    case home, files, player, tools, me
+
+    var analyticsName: String {
+        switch self {
+        case .home: return ScreenNames.home
+        case .files: return ScreenNames.files
+        case .player: return ScreenNames.player
+        case .tools: return ScreenNames.tools
+        case .me: return ScreenNames.me
+        }
+    }
+}
 
 /// Screens reachable with NavigationLink(value:) from any tab.
 enum Route: Hashable {
@@ -9,6 +21,29 @@ enum Route: Hashable {
     case safebox, converter, clean
     case category(FileCategory), browser(URL), largeFiles
     case music, videos
+
+    /// Stable `screen_view` name shared with Android `ScreenNames`.
+    var analyticsName: String {
+        switch self {
+        case .send: return ScreenNames.send
+        case .receive: return ScreenNames.receive
+        case .group: return ScreenNames.group
+        case .connect: return ScreenNames.connect
+        case .pc: return ScreenNames.pc
+        case .history: return ScreenNames.history
+        case .settings: return ScreenNames.settings
+        case .account: return ScreenNames.account
+        case .about: return ScreenNames.about
+        case .safebox: return ScreenNames.safebox
+        case .converter: return ScreenNames.converter
+        case .clean: return ScreenNames.clean
+        case .category: return ScreenNames.category
+        case .browser: return ScreenNames.browser
+        case .largeFiles: return ScreenNames.largeFiles
+        case .music: return ScreenNames.player
+        case .videos: return ScreenNames.videos
+        }
+    }
 }
 
 /// Navigation state. Each tab keeps its own stack.
@@ -49,8 +84,12 @@ final class Router: ObservableObject {
         }
     }
 
-    func paywall() {
-        AnalyticsService.log(.paywallShown)
+    func paywall(source: String = "app") {
+        AnalyticsService.log(.paywallView, ["source": source])
+        AnalyticsService.log(.viewPromotion, [
+            "promotion_name": "pro_paywall_v1",
+            "creative_slot": source
+        ])
         showPaywall = true
     }
 
@@ -70,7 +109,12 @@ final class Router: ObservableObject {
         }
         do {
             let staged = try AppFiles.stage(url)
-            SelectionStore.shared.add(ShareItem(url: staged))
+            let item = ShareItem(url: staged)
+            AnalyticsService.log(.fileSharedIn, [
+                "category": item.mime.split(separator: "/").first.map(String.init) ?? "other",
+                "bytes": AnalyticsService.bytes(item.size)
+            ])
+            SelectionStore.shared.add(item)
             tab = .home
             homePath = NavigationPath()
             homePath.append(Route.send)
@@ -82,6 +126,7 @@ final class Router: ObservableObject {
 
     /// Push-notification / URL deep link: "receive", "send", "pc", "premium", "safebox", "converter", "clean".
     func openDeepLink(_ route: String) {
+        AnalyticsService.log(.deepLinkOpen, ["route": route])
         switch route.lowercased() {
         case "premium": paywall()
         case "receive": tab = .home; homePath.append(Route.receive(group: false))

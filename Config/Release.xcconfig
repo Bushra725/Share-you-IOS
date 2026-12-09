@@ -1,11 +1,15 @@
 #include "Base.xcconfig"
 
-// Release defaults (overridden by Secrets.Release.xcconfig below).
-// Real production AdMob ids are in Secrets.Release.xcconfig.
+// Release = production AdMob (Debug scheme is the test-ads build).
+ADMOB_USE_TEST_ADS = NO
+// iOS AdMob app (not Android ~7564359667)
 ADMOB_APP_ID = ca-app-pub-9297250663056879~7637998540
 ADMOB_BANNER_ID = ca-app-pub-9297250663056879/3058343877
+ADMOB_BANNER_ID_2 = ca-app-pub-9297250663056879/3778644587
 ADMOB_INTERSTITIAL_ID = ca-app-pub-9297250663056879/4803951640
+ADMOB_INTERSTITIAL_ID_2 = ca-app-pub-9297250663056879/2176507047
 ADMOB_REWARDED_ID = ca-app-pub-9297250663056879/1755116471
+ADMOB_REWARDED_INTERSTITIAL_ID = ca-app-pub-9297250663056879/2828524990
 ADMOB_APP_OPEN_ID = ca-app-pub-9297250663056879/5283297946
 ADMOB_NATIVE_ID = ca-app-pub-9297250663056879/1152481245
 

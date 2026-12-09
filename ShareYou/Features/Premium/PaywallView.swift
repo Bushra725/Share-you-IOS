@@ -56,6 +56,7 @@ struct PaywallView: View {
                         Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
                     }
                     Button {
+                        AnalyticsService.click("continue", screen: "paywall", ["product_id": selected])
                         Task {
                             await store.purchase(productID: selected)
                             if store.isPremium { dismiss() }
@@ -74,7 +75,7 @@ struct PaywallView: View {
 
                     if !store.isPremium {
                         Button {
-                            ads.showRewarded(onReward: {
+                            ads.showRewarded(placement: "paywall_reward", onReward: {
                                 store.grantFromAd()
                                 dismiss()
                             }, onUnavailable: { adError = $0 })
@@ -105,7 +106,9 @@ struct PaywallView: View {
                 }
             }
             .task { if store.products.isEmpty { await store.loadProducts() } }
+            .onDisappear { InAppMessagingService.trigger("paywall_dismissed") }
         }
+        .trackScreen(ScreenNames.premium, entryMethod: "paywall", featureCategory: "premium")
     }
 
     private var plans: some View {

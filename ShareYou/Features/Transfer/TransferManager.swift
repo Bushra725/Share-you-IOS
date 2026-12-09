@@ -33,6 +33,21 @@ final class TransferManager: ObservableObject {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private(set) var finishedCount = 0
 
+    // Analytics: one feature run = one batch of files (start → transfer_started → … → feature_complete).
+    // The batch is complete when nothing is active or waiting for 2.5 s, so a multi-file send logs ONE
+    // feature_complete with the real totals instead of one per file.
+    private var batchStarted = false
+    private var batchDone = 0
+    private var batchFailed = 0
+    private var batchBytes: Int64 = 0
+    private var batchCats: [String] = []
+    private var batchSent = false
+    private var batchReceived = false
+    private var batchError = "none"
+    private var batchCheck: Task<Void, Never>?
+
+    private var analyticsCategory: AnalyticsService.FeatureCategory { session.group ? .groupShare : .fileTransfer }
+
     private init() {}
 
     // MARK: - Host (receive / create group)
@@ -79,7 +94,9 @@ final class TransferManager: ObservableObject {
             updateNetworkHint()
             beginKeepAlive()
             startTicker()
-            if session.group { AnalyticsService.log(.groupStarted) }
+            if session.networkHint != nil { AnalyticsService.log(.networkHintShown) }
+            AnalyticsService.featureStep(analyticsCategory, stepName: session.group ? "group_created" : "receiver_ready")
+            AnalyticsService.setLive(analyticsCategory, true)
         case .failed(let error):
             session.busy = false
             if case .posix(let code) = error, code == .EADDRINUSE {
@@ -145,6 +162,7 @@ final class TransferManager: ObservableObject {
         items = []
         finishedCount = 0
         session = SessionState(role: .client, status: String(localized: "Connecting to \(info.name)…"), busy: true, group: info.group)
+        AnalyticsService.featureStep(analyticsCategory, stepName: "connecting_\(Self.connectMethod(info))")
         do {
             if let ssid = info.ssid {
                 session.status = String(localized: "Joining \(info.name)'s hotspot…")
@@ -179,10 +197,12 @@ final class TransferManager: ObservableObject {
             session.hostInfo = info
             beginKeepAlive()
             startTicker()
+            AnalyticsService.setLive(analyticsCategory, true)
         } catch {
             cleanupNetwork()
             session.busy = false
             session.error = error.localizedDescription
+            trackConnectFailed(method: Self.connectMethod(info), error.localizedDescription)
         }
     }
 
@@ -193,9 +213,11 @@ final class TransferManager: ObservableObject {
         items = []
         finishedCount = 0
         session = SessionState(role: .client, status: String(localized: "Connecting to \(device.name)…"), busy: true)
+        AnalyticsService.featureStep(analyticsCategory, stepName: "connecting_nearby")
         guard let pair = await Self.openConnection([device.endpoint], attempts: 3, wifiOnly: false) else {
             session.busy = false
             session.error = String(localized: "Could not reach \(device.name). Keep both screens open and retry.")
+            trackConnectFailed(method: "nearby", "unreachable")
             return
         }
         attach(pair.0, queue: pair.1)
@@ -203,6 +225,21 @@ final class TransferManager: ObservableObject {
         session.status = String(localized: "Connected")
         beginKeepAlive()
         startTicker()
+        AnalyticsService.setLive(analyticsCategory, true)
+    }
+
+    private func trackConnectFailed(method: String, _ reason: String) {
+        AnalyticsService.appError(category: "network_error", code: "ERR_CONNECT_\(method.uppercased())",
+                                  message: reason, feature: analyticsCategory.rawValue, isFatal: true)
+        AnalyticsService.featureComplete(analyticsCategory, status: "failed", errorReason: "connection_failed_\(method)",
+                                         outputAction: "none", dataTypes: "none")
+    }
+
+    private static func connectMethod(_ info: HostInfo) -> String {
+        if info.ssid != nil { return "hotspot" }
+        if info.bonjourName != nil { return "qr_ios" }
+        if info.name == info.ip { return "ip" }
+        return "qr_wifi"
     }
 
     /// Manual IP entry (Android "Manual IP").
@@ -288,10 +325,23 @@ final class TransferManager: ObservableObject {
     /// Queue files for every connected device.
     func send(_ list: [ShareItem]) {
         let targets = Array(peers.values)
+        let total = list.reduce(Int64(0)) { $0 + ($1.size > 0 ? $1.size : FileUtils.fileSize($1.url)) }
+        let category = analyticsCategory
+        AnalyticsService.featureStart(category, sourceScreen: AnalyticsService.currentScreen)
         guard !targets.isEmpty else {
             session.error = String(localized: "No device connected")
+            AnalyticsService.featureComplete(
+                category,
+                status: "failed",
+                errorReason: "no_device_connected",
+                itemCount: list.count,
+                dataSizeMb: AnalyticsService.mb(fromBytes: total),
+                outputAction: "none",
+                dataTypes: AnalyticsService.dataTypes(forCategories: list.map { Self.mimeGroup($0.mime) })
+            )
             return
         }
+        noteBatchStarted(files: list.count)
         let premium = StoreService.shared.isPremium
         var blocked = false
         for share in list {
@@ -311,6 +361,7 @@ final class TransferManager: ObservableObject {
             }
         }
         if blocked {
+            AnalyticsService.log(.fileLimitHit)
             session.error = String(localized: "Files over 1 GB need Premium")
         }
     }
@@ -318,6 +369,8 @@ final class TransferManager: ObservableObject {
     // MARK: - Callbacks from PeerConnection
 
     func onPeerHello(_ p: PeerConnection) {
+        AnalyticsService.featureStep(analyticsCategory,
+                                     stepName: session.role == .client && session.group ? "group_joined" : "device_connected")
         refreshPeers()
         if session.role == .host && session.group {
             let list = peers.values.filter(\.helloReceived).map { $0.info() }
@@ -333,15 +386,25 @@ final class TransferManager: ObservableObject {
 
     func onPeerClosed(_ p: PeerConnection) {
         guard peers.removeValue(forKey: p.id) != nil else { return }
+        var lost = 0
         for i in items.indices where items[i].peerId == p.id && (items[i].status == .waiting || items[i].status == .active) {
             items[i].status = .failed
             items[i].error = String(localized: "Disconnected")
+            lost += 1
+        }
+        if lost > 0 {
+            batchFailed += lost
+            batchError = "peer_disconnected"
+            AnalyticsService.appError(category: "file_transfer_error", code: "ERR_PEER_DISCONNECTED",
+                                      message: "\(lost)_files_interrupted", feature: analyticsCategory.rawValue, isFatal: false)
+            scheduleBatchCheck()
         }
         refreshPeers()
         if session.role == .client && peers.isEmpty {
             session.disconnected = true
             session.status = String(localized: "Disconnected")
             cleanupNetwork()
+            AnalyticsService.setLive(analyticsCategory, false)
         } else if session.role == .host && session.group {
             onPeerHello(p)
         }
@@ -374,6 +437,7 @@ final class TransferManager: ObservableObject {
                                 peerId: peer.id, peerName: shown, status: .active,
                                 shareKey: shareKey, originName: shown, relay: relay)
         items.append(item)
+        noteBatchStarted(files: 1)
         let category = FileUtils.categoryOf(mime: mime, name: name)
         let url = AppFiles.uniqueURL(in: AppFiles.folder(for: category), name: name)
         return (item, url)
@@ -391,6 +455,11 @@ final class TransferManager: ObservableObject {
             $0.status = .failed
             $0.error = error
         }
+        AnalyticsService.appError(category: "file_transfer_error", code: "ERR_TRANSFER_FAILED",
+                                  message: error, feature: analyticsCategory.rawValue, isFatal: false)
+        batchFailed += 1
+        batchError = AnalyticsService.sanitize(error)
+        scheduleBatchCheck()
     }
 
     func markSent(_ item: TransferItem) {
@@ -402,7 +471,7 @@ final class TransferManager: ObservableObject {
             $0.transferred = $0.size
         }
         HistoryStore.shared.add(name: item.name, size: item.size, mime: item.mime, sent: true, peer: item.peerName, url: nil)
-        finished(sent: true, bytes: item.size)
+        finished(sent: true, bytes: item.size, mime: item.mime)
     }
 
     func markReceived(from peer: PeerConnection, item: TransferItem, url: URL) {
@@ -416,7 +485,8 @@ final class TransferManager: ObservableObject {
             items.removeAll { $0.id != item.id && $0.shareKey == item.shareKey && $0.direction == .receive }
         }
         HistoryStore.shared.add(name: item.name, size: item.size, mime: item.mime, sent: false, peer: item.peerName, url: url)
-        finished(sent: false, bytes: item.size)
+        LocalNotificationService.shared.fileReceived(name: item.name, from: item.peerName)
+        finished(sent: false, bytes: item.size, mime: item.mime)
         if Prefs.shared.saveToPhotos { PhotoSaver.saveIfMedia(url) }
 
         // Group relay: the host forwards every file to all other members.
@@ -431,12 +501,70 @@ final class TransferManager: ObservableObject {
         }
     }
 
-    private func finished(sent: Bool, bytes: Int64) {
+    private func finished(sent: Bool, bytes: Int64, mime: String) {
         finishedCount += 1
         AdsManager.shared.markTaskDone()
-        AnalyticsService.log(.transferDone, ["direction": sent ? "send" : "receive", "bytes": bytes])
+        if batchDone == 0 {
+            AnalyticsService.featureStep(analyticsCategory, stepName: sent ? "first_file_sent" : "first_file_received")
+        }
+        batchDone += 1
+        batchBytes += max(0, bytes)
+        batchCats.append(Self.mimeGroup(mime))
+        if sent { batchSent = true } else { batchReceived = true }
+        scheduleBatchCheck()
         Task { await FirestoreService.shared.addTransferStats(sent: sent, bytes: bytes) }
         PushService.shared.askAfterFirstTaskIfNeeded()
+    }
+
+    // MARK: - Analytics batch
+
+    private static func mimeGroup(_ mime: String) -> String {
+        mime.split(separator: "/").first.map(String.init) ?? "other"
+    }
+
+    private func noteBatchStarted(files: Int) {
+        guard !batchStarted else { return }
+        batchStarted = true
+        AnalyticsService.featureStep(analyticsCategory, stepName: "transfer_started")
+    }
+
+    private func scheduleBatchCheck() {
+        batchCheck?.cancel()
+        batchCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard !self.items.contains(where: { $0.status == .active || $0.status == .waiting }) else { return }
+            self.finalizeAnalyticsBatch()
+        }
+    }
+
+    /// Logs the batch's single feature_complete (also called before disconnect / stop).
+    func finalizeAnalyticsBatch() {
+        batchCheck?.cancel()
+        batchCheck = nil
+        guard batchDone + batchFailed > 0 else { return }
+        let reason: String
+        if batchFailed == 0 { reason = "none" }
+        else if batchDone > 0 { reason = "partial_\(batchFailed)_failed" }
+        else { reason = batchError }
+        let action = batchSent && batchReceived ? "sent_and_received" : (batchSent ? "sent_to_device" : "received_on_device")
+        AnalyticsService.featureComplete(
+            analyticsCategory,
+            status: batchDone > 0 ? "success" : "failed",
+            errorReason: reason,
+            itemCount: batchDone,
+            dataSizeMb: AnalyticsService.mb(fromBytes: batchBytes),
+            outputAction: batchDone > 0 ? action : "none",
+            dataTypes: AnalyticsService.dataTypes(forCategories: batchCats)
+        )
+        batchStarted = false
+        batchDone = 0
+        batchFailed = 0
+        batchBytes = 0
+        batchCats = []
+        batchSent = false
+        batchReceived = false
+        batchError = "none"
     }
 
     private func update(_ id: String, _ change: (inout TransferItem) -> Void) {
@@ -492,6 +620,13 @@ final class TransferManager: ObservableObject {
     func clearError() { session.error = nil }
 
     func stop() {
+        let interrupted = hasActiveWork
+        finalizeAnalyticsBatch()
+        if interrupted {
+            AnalyticsService.featureCancelIfActive(analyticsCategory, reason: "transfer_interrupted")
+        }
+        AnalyticsService.setLive(.fileTransfer, false)
+        AnalyticsService.setLive(.groupShare, false)
         let all = Array(peers.values)
         peers.removeAll()
         all.forEach { $0.sayBye() }
@@ -588,7 +723,7 @@ enum PhotoSaver {
 
     @discardableResult
     static func save(_ url: URL) async -> Bool {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        let status = await PermissionTracker.photos(.addOnly, feature: "file_transfer", trigger: "auto_save_received")
         guard status == .authorized || status == .limited else { return false }
         let isVideo = FileUtils.mimeOf(url.lastPathComponent).hasPrefix("video/")
         do {

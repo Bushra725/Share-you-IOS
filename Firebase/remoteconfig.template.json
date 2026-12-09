@@ -1,0 +1,12 @@
+{
+  "parameters": {
+    "ads_enabled": { "defaultValue": { "value": "true" }, "valueType": "BOOLEAN", "description": "Kill switch for all ads" },
+    "interstitial_ads_enabled": { "defaultValue": { "value": "true" }, "valueType": "BOOLEAN", "description": "Interstitials on/off" },
+    "interstitial_cooldown_ms": { "defaultValue": { "value": "30000" }, "valueType": "NUMBER", "description": "Gap between the CLOSE of one full-screen ad and the next interstitial, in ms. 30000 = 30 s. Required: no in-app value; interstitials stay off until this (or interstitial_cooldown_sec) is published." },
+    "interstitial_session_cap": { "defaultValue": { "value": "3" }, "valueType": "NUMBER", "description": "Max interstitials per session, 0 = no cap" },
+    "force_update_version": { "defaultValue": { "value": "0.0.0" }, "valueType": "STRING" },
+    "reminders_enabled": { "defaultValue": { "value": "true" }, "valueType": "BOOLEAN" },
+    "reminder_first_hours": { "defaultValue": { "value": "24" }, "valueType": "NUMBER" },
+    "reminder_inactive_hours": { "defaultValue": { "value": "72" }, "valueType": "NUMBER" }
+  }
+}

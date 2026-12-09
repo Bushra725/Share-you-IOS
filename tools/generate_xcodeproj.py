@@ -21,12 +21,14 @@ PACKAGES = [
     # (key, url, minimum version, [products])
     ("firebase", "https://github.com/firebase/firebase-ios-sdk.git", "12.0.0",
      ["FirebaseAnalytics", "FirebaseCrashlytics", "FirebaseMessaging", "FirebaseRemoteConfig",
-      "FirebaseAuth", "FirebaseFirestore", "FirebaseAppCheck"]),
+      "FirebaseAuth", "FirebaseFirestore", "FirebaseAppCheck", "FirebaseInAppMessaging-Beta",
+      "FirebaseInstallations"]),
     ("googlesignin", "https://github.com/google/GoogleSignIn-iOS.git", "8.0.0", ["GoogleSignIn"]),
-    ("gma", "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", "12.0.0", ["GoogleMobileAds"]),
+    ("gma", "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", "13.13.0", ["GoogleMobileAds"]),
     ("ump", "https://github.com/googleads/swift-package-manager-google-user-messaging-platform.git", "3.0.0",
      ["GoogleUserMessagingPlatform"]),
     ("lottie", "https://github.com/airbnb/lottie-ios.git", "4.5.0", ["Lottie"]),
+    ("adjust", "https://github.com/adjust/ios_sdk.git", "5.0.0", ["AdjustSdk"]),
 ]
 
 CONFIG_FILES = ["Base.xcconfig", "Debug.xcconfig", "Release.xcconfig", "Secrets.example.xcconfig",
@@ -226,11 +228,14 @@ def main():
 \t\t\tbuildSettings = {{
 \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+\t\t\t\tCURRENT_PROJECT_VERSION = 183;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 16.0;
 \t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
+\t\t\t\tMARKETING_VERSION = 1.0.0;
 \t\t\t}};
 \t\t\tname = {name};
 \t\t}};""")
@@ -267,7 +272,7 @@ def main():
             o.append(f"""\t\t{oid('dep.' + p)} /* {p} */ = {{
 \t\t\tisa = XCSwiftPackageProductDependency;
 \t\t\tpackage = {oid('pkg.' + k)} /* XCRemoteSwiftPackageReference "{url.rsplit('/', 1)[1][:-4]}" */;
-\t\t\tproductName = {p};
+\t\t\tproductName = {(chr(34) + p + chr(34)) if "-" in p else p};
 \t\t}};""")
     o.append("/* End XCSwiftPackageProductDependency section */")
 

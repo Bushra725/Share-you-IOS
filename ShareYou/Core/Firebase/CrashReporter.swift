@@ -2,7 +2,7 @@ import Foundation
 import FirebaseCrashlytics
 import FirebaseAnalytics
 
-/// Thin wrapper so feature code does not import Firebase directly.
+/// Thin wrapper so feature code does not import Firebase Crashlytics directly.
 enum CrashReporter {
     static func log(_ message: String) {
         Crashlytics.crashlytics().log(message)
@@ -17,33 +17,13 @@ enum CrashReporter {
         Analytics.setUserID(id)
     }
 
+    static func setKey(_ key: String, _ value: Any) {
+        Crashlytics.crashlytics().setCustomValue(value, forKey: key)
+    }
+
     /// Settings › Debug › "Test crash". Run the app WITHOUT the debugger attached
     /// (stop in Xcode, open from the home screen), tap it, then reopen the app to upload the report.
     static func testCrash() -> Never {
         fatalError("Crash was triggered")
-    }
-}
-
-/// Analytics events used across the app. Event names stay ≤ 40 chars, snake_case.
-enum AnalyticsService {
-    enum Event: String {
-        case transferDone = "transfer_done"
-        case groupStarted = "group_started"
-        case pcConnected = "pc_connected"
-        case convertDone = "convert_done"
-        case vaultAdded = "vault_added"
-        case cleanDone = "clean_done"
-        case paywallShown = "paywall_shown"
-        case purchase = "premium_purchase"
-        case rewardEarned = "reward_earned"
-        case signIn = "sign_in"
-    }
-
-    static func log(_ event: Event, _ params: [String: Any]? = nil) {
-        Analytics.logEvent(event.rawValue, parameters: params)
-    }
-
-    static func screen(_ name: String) {
-        Analytics.logEvent(AnalyticsEventScreenView, parameters: [AnalyticsParameterScreenName: name])
     }
 }
