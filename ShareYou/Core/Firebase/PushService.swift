@@ -25,10 +25,25 @@ final class PushService: NSObject, ObservableObject {
         authorization = settings.authorizationStatus
     }
 
-    /// Shows the system prompt once. Returns true when notifications are allowed.
+    /// Shows the system prompt (only possible while undecided) and logs the sheet `permission_event`:
+    /// prompt_shown → granted / denied. If the user already denied it, iOS cannot show the prompt again,
+    /// so this logs permanently_denied and returns false (callers may then offer Settings).
     @discardableResult
-    func requestPermission() async -> Bool {
+    func requestPermission(screen: String? = nil, triggerSource: String = "feature_click") async -> Bool {
         Prefs.shared.pushAsked = true
+        await refreshStatus()
+        switch authorization {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .denied:
+            AnalyticsService.permissionEvent(type: "notifications", status: "permanently_denied",
+                                             screen: screen, triggerSource: triggerSource)
+            return false
+        default:
+            break
+        }
+        AnalyticsService.permissionEvent(type: "notifications", status: "prompt_shown",
+                                         screen: screen, triggerSource: triggerSource)
         do {
             let granted = try await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .badge, .sound])
@@ -37,12 +52,22 @@ final class PushService: NSObject, ObservableObject {
                 UIApplication.shared.registerForRemoteNotifications()
                 LocalNotificationService.shared.rescheduleReminders()
             }
-            AnalyticsService.log(.notificationPermission, ["granted": granted ? 1 : 0])
+            AnalyticsService.permissionEvent(type: "notifications", status: granted ? "granted" : "denied",
+                                             screen: screen, triggerSource: triggerSource)
             return granted
         } catch {
             Log.e("Notification permission failed", error)
+            AnalyticsService.permissionEvent(type: "notifications", status: "denied",
+                                             screen: screen, triggerSource: triggerSource)
             return false
         }
+    }
+
+    /// Opens the app's page in iOS Settings (after a permanent deny).
+    func openSettings() {
+        AnalyticsService.permissionEvent(type: "notifications", status: "settings_redirect",
+                                         triggerSource: "settings_button", popupType: "app_settings")
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 
     /// Called after a successful transfer: the first time only, ask nicely.
@@ -52,7 +77,7 @@ final class PushService: NSObject, ObservableObject {
             await refreshStatus()
             guard authorization == .notDetermined else { return }
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            await requestPermission()
+            await requestPermission(triggerSource: "after_first_task")
         }
     }
 
@@ -78,7 +103,12 @@ extension PushService: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // Report FCM delivery while the app is open (analytics `notification_foreground`).
+        let info = notification.request.content.userInfo
+        if info["gcm.message_id"] != nil {
+            await MainActor.run { Messaging.messaging().appDidReceiveMessage(info) }
+        }
+        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(

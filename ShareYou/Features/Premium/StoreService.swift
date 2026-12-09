@@ -88,11 +88,8 @@ final class StoreService: ObservableObject {
         message = nil
         defer { purchasing = false }
         let price = NSDecimalNumber(decimal: product.price).doubleValue
-        AnalyticsService.log(.beginCheckout, [
-            "value": price,
-            "currency": product.priceFormatStyle.currencyCode,
-            "items": product.id
-        ])
+        AnalyticsService.beginCheckout(itemID: product.id, value: price,
+                                       currency: product.priceFormatStyle.currencyCode)
         do {
             let result = try await product.purchase()
             switch result {
@@ -112,6 +109,8 @@ final class StoreService: ObservableObject {
                 )
                 message = nil
             case .pending:
+                AnalyticsService.subscriptionEvent(status: "payment_pending", planId: product.id,
+                                                   billingErrorCode: "ask_to_buy_or_sca")
                 message = String(localized: "Purchase pending approval.")
             case .userCancelled:
                 AnalyticsService.log(.purchaseFailed, ["product_id": product.id, "reason": "cancelled"])
@@ -132,13 +131,26 @@ final class StoreService: ObservableObject {
         do {
             try await AppStore.sync()
             await refreshEntitlementsNow()
+            AnalyticsService.log(.restorePurchases, ["found": isPurchased ? 1 : 0,
+                                                     "product_id": isPurchased ? Self.planID(entitlement) : "none"])
             message = isPurchased ? String(localized: "Purchases restored.") : String(localized: "No previous purchase was found for this Apple ID.")
         } catch {
+            AnalyticsService.subscriptionEvent(status: "restore_failed", planId: "none",
+                                               billingErrorCode: "sync_error_\((error as NSError).code)")
             message = String(localized: "Restore failed. \(error.localizedDescription)")
         }
     }
 
     func refreshEntitlements() { Task { await refreshEntitlementsNow() } }
+
+    static func planID(_ e: Entitlement) -> String {
+        switch e {
+        case .monthly: return monthly
+        case .yearly: return yearly
+        case .lifetime: return lifetime
+        default: return "none"
+        }
+    }
 
     private var isPurchased: Bool { [.monthly, .yearly, .lifetime].contains(entitlement) }
 
@@ -164,6 +176,12 @@ final class StoreService: ObservableObject {
            case .verified(let info) = status.renewalInfo {
             renew = info.willAutoRenew
         }
+        // A paid plan that is no longer in the current entitlements has expired (or was refunded).
+        let lastPlan = UserDefaults.standard.string(forKey: "sy_last_paid_plan") ?? ""
+        if best == .none, !lastPlan.isEmpty {
+            AnalyticsService.subscriptionEvent(status: "expired", planId: lastPlan, billingErrorCode: "none")
+        }
+        UserDefaults.standard.set(best == .none ? "" : Self.planID(best), forKey: "sy_last_paid_plan")
         purchasedEntitlement = best
         willRenew = renew
         expiration = expires
@@ -176,6 +194,7 @@ final class StoreService: ObservableObject {
     func grantFromAd() {
         Prefs.shared.premiumAdUntil = Date().addingTimeInterval(Self.adUnlockSeconds)
         refresh()
+        AnalyticsService.subscriptionEvent(status: "trial_started", planId: "premium_24h", offerType: "rewarded_ad")
         AdjustService.trackStartTrial(rewardType: "premium_24h")
     }
 
@@ -208,7 +227,8 @@ final class StoreService: ObservableObject {
         case .yearly: tier = "pro_yearly"
         case .lifetime: tier = "pro_lifetime"
         }
-        AnalyticsService.setSubscriptionUserProperties(tier: tier, isPaying: isPremium && entitlement != .debug)
+        // is_paying_user is true only for a real App Store purchase (not ad unlocks or debug).
+        AnalyticsService.setSubscriptionUserProperties(tier: tier, isPaying: isPurchased)
         // Turning Premium off must re-enable banners / app-open immediately.
         if wasPremium != isPremium {
             AdsManager.shared.applyRemoteLimits()

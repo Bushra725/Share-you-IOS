@@ -20,6 +20,11 @@ final class PcShare: ObservableObject {
     private var server: PcServer?
     private var refresher: Timer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    // Analytics: one pc_share run per server session (server_started … feature_complete on stop).
+    private var runFilesIn = 0
+    private var runFilesOut = 0
+    private var runBytes: Int64 = 0
+    private var runCats: [String] = []
 
     func start() async {
         stop()
@@ -55,22 +60,43 @@ final class PcShare: ObservableObject {
             }
             RunLoop.main.add(t, forMode: .common)
             refresher = t
-            AnalyticsService.log(.pcStart)
+            runFilesIn = 0
+            runFilesOut = 0
+            runBytes = 0
+            runCats = []
             AnalyticsService.featureStart(.pcShare, sourceScreen: ScreenNames.pc)
             AnalyticsService.featureStep(.pcShare, stepName: "server_started")
+            AnalyticsService.setLive(.pcShare, true)
         } catch {
             self.error = String(localized: "Could not open the PC page. \(error.localizedDescription)")
+            AnalyticsService.appError(category: "network_error", code: "ERR_PC_SERVER",
+                                      message: error.localizedDescription, feature: "pc_share", isFatal: true)
             AnalyticsService.featureComplete(
                 .pcShare,
                 status: "failed",
                 errorReason: error.localizedDescription,
                 outputAction: "none",
-                dataTypes: "mixed"
+                dataTypes: "none"
             )
         }
     }
 
     func stop() {
+        if running {
+            let total = runFilesIn + runFilesOut
+            let action = runFilesIn > 0 && runFilesOut > 0 ? "sent_and_received"
+                : (runFilesIn > 0 ? "received_from_pc" : (runFilesOut > 0 ? "sent_to_pc" : "none"))
+            AnalyticsService.featureComplete(
+                .pcShare,
+                status: total > 0 ? "success" : "cancelled",
+                errorReason: total > 0 ? "none" : "no_file_transferred",
+                itemCount: total,
+                dataSizeMb: AnalyticsService.mb(fromBytes: runBytes),
+                outputAction: action,
+                dataTypes: runCats.isEmpty ? (runFilesOut > 0 ? "mixed" : "none") : AnalyticsService.dataTypes(forCategories: runCats)
+            )
+        }
+        AnalyticsService.setLive(.pcShare, false)
         server?.stop()
         server = nil
         refresher?.invalidate()
@@ -127,16 +153,10 @@ final class PcShare: ObservableObject {
     private func didReceive(url: URL, name: String, size: Int64) {
         incoming.removeAll { $0.name == name }
         received.append(ShareItem(url: url, name: name, size: size))
-        AnalyticsService.log(.pcUpload, ["bytes": AnalyticsService.bytes(size)])
-        AnalyticsService.featureStep(.pcShare, stepName: "file_received")
-        AnalyticsService.featureComplete(
-            .pcShare,
-            status: "success",
-            itemCount: 1,
-            dataSizeMb: AnalyticsService.mb(fromBytes: size),
-            outputAction: "saved_to_device",
-            dataTypes: "mixed"
-        )
+        if runFilesIn == 0 { AnalyticsService.featureStep(.pcShare, stepName: "first_file_received") }
+        runFilesIn += 1
+        runBytes += max(0, size)
+        runCats.append(FileUtils.mimeOf(name).split(separator: "/").first.map(String.init) ?? "other")
         HistoryStore.shared.add(name: name, size: size, mime: FileUtils.mimeOf(name), sent: false, peer: "PC", url: url)
         LocalNotificationService.shared.fileReceived(name: name, from: "PC")
         transfersDone += 1
@@ -149,15 +169,9 @@ final class PcShare: ObservableObject {
         if log.count > 50 { log.removeLast(log.count - 50) }
         if msg.hasPrefix(String(localized: "PC downloaded")) {
             transfersDone += 1
-            AnalyticsService.log(.pcDownload)
-            AnalyticsService.featureStep(.pcShare, stepName: "file_sent")
-            AnalyticsService.featureComplete(
-                .pcShare,
-                status: "success",
-                itemCount: 1,
-                outputAction: "transfer_done",
-                dataTypes: "mixed"
-            )
+            if runFilesOut == 0 { AnalyticsService.featureStep(.pcShare, stepName: "first_file_sent") }
+            runFilesOut += 1
+    
         }
     }
 

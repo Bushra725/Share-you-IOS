@@ -107,15 +107,15 @@ struct ScannerScreen: View {
                     )
             case .notDetermined:
                 ProgressView().task {
-                    let granted = await AVCaptureDevice.requestAccess(for: .video)
-                    AnalyticsService.log(.permissionResult, ["permission": "camera", "granted": granted ? 1 : 0])
+                    let granted = await PermissionTracker.camera(feature: AnalyticsService.activeTransferCategory.rawValue,
+                                                                 trigger: "qr_scan")
                     status = granted ? .authorized : .denied
                 }
             default:
                 VStack(spacing: 12) {
                     EmptyStateView(icon: "camera.fill", title: "Camera access is off",
                                    message: "Allow the camera in Settings to scan the QR code on the other device.")
-                    Button("Open Settings") { UIHelpers.openSettings() }.buttonStyle(.borderedProminent)
+                    Button("Open Settings") { PermissionTracker.openSettings(for: "camera") }.buttonStyle(.borderedProminent)
                 }
             }
         }

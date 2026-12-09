@@ -411,7 +411,7 @@ struct VaultContentView: View {
         AdsManager.shared.markTaskDone()
         // Optionally remove the originals from Photos (iOS asks the user to confirm).
         if prefs.deleteAfterHide && !photoIDs.isEmpty && added > 0 {
-            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            let status = await PermissionTracker.photos(.readWrite, feature: "safebox", trigger: "delete_after_hide")
             guard status == .authorized || status == .limited else { return }
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(photoIDs.prefix(added)), options: nil)
             try? await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(assets) }

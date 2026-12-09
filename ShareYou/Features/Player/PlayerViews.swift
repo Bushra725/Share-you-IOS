@@ -263,7 +263,7 @@ struct VideoLibraryView: View {
                     Button("Show videos from Photos") {
                         AnalyticsService.click("allow_photos", screen: "player")
                         Task {
-                            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                            status = await PermissionTracker.photos(.readWrite, feature: "player")
                             loadAssets()
                         }
                     }

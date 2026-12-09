@@ -1,6 +1,5 @@
 import Foundation
 import UIKit
-import FirebaseAnalytics
 import FirebaseCrashlytics
 
 /// Pings the main thread. If it does not answer, logs `app_not_responding`.
@@ -53,10 +52,10 @@ final class AnrMonitor: @unchecked Sendable {
                 let model = ExceptionModel(name: "ApplicationNotResponding",
                                            reason: "Main thread blocked \(seconds)s on \(screen)")
                 crashlytics.record(exceptionModel: model)
-                Analytics.logEvent("app_not_responding", parameters: [
-                    "screen": screen,
-                    "duration_sec": duration
-                ])
+                let whole = Int(duration.rounded())
+                DispatchQueue.main.async {
+                    AnalyticsService.log(.appNotResponding, ["duration_sec": whole])
+                }
             }
         }
     }

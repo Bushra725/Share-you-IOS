@@ -75,7 +75,7 @@ struct PaywallView: View {
 
                     if !store.isPremium {
                         Button {
-                            ads.showRewarded(onReward: {
+                            ads.showRewarded(placement: "paywall_reward", onReward: {
                                 store.grantFromAd()
                                 dismiss()
                             }, onUnavailable: { adError = $0 })

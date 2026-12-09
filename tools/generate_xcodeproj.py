@@ -21,7 +21,7 @@ PACKAGES = [
     # (key, url, minimum version, [products])
     ("firebase", "https://github.com/firebase/firebase-ios-sdk.git", "12.0.0",
      ["FirebaseAnalytics", "FirebaseCrashlytics", "FirebaseMessaging", "FirebaseRemoteConfig",
-      "FirebaseAuth", "FirebaseFirestore", "FirebaseAppCheck", "FirebaseInAppMessaging",
+      "FirebaseAuth", "FirebaseFirestore", "FirebaseAppCheck", "FirebaseInAppMessaging-Beta",
       "FirebaseInstallations"]),
     ("googlesignin", "https://github.com/google/GoogleSignIn-iOS.git", "8.0.0", ["GoogleSignIn"]),
     ("gma", "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", "13.13.0", ["GoogleMobileAds"]),
@@ -272,7 +272,7 @@ def main():
             o.append(f"""\t\t{oid('dep.' + p)} /* {p} */ = {{
 \t\t\tisa = XCSwiftPackageProductDependency;
 \t\t\tpackage = {oid('pkg.' + k)} /* XCRemoteSwiftPackageReference "{url.rsplit('/', 1)[1][:-4]}" */;
-\t\t\tproductName = {p};
+\t\t\tproductName = {(chr(34) + p + chr(34)) if "-" in p else p};
 \t\t}};""")
     o.append("/* End XCSwiftPackageProductDependency section */")
 

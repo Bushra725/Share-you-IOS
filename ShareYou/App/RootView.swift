@@ -25,18 +25,19 @@ struct RootView: View {
                     case .me: id = "tab_me"
                     }
                     AnalyticsService.click(id, screen: "tab_bar")
+                    if tab != router.tab { AnalyticsService.beginTabSwitch() }
                     router.tab = tab
                 }
             )) {
-                tab(path: $router.homePath) { HomeView() }
+                tab(.home, path: $router.homePath) { HomeView() }
                     .tabItem { Label("Home", systemImage: "house.fill") }.tag(AppTab.home)
-                tab(path: $router.filesPath) { FilesView() }
+                tab(.files, path: $router.filesPath) { FilesView() }
                     .tabItem { Label("Files", systemImage: "folder.fill") }.tag(AppTab.files)
-                tab(path: $router.playerPath) { PlayerTabView() }
+                tab(.player, path: $router.playerPath) { PlayerTabView() }
                     .tabItem { Label("Player", systemImage: "play.circle.fill") }.tag(AppTab.player)
-                tab(path: $router.toolsPath) { ToolsView() }
+                tab(.tools, path: $router.toolsPath) { ToolsView() }
                     .tabItem { Label("Tools", systemImage: "square.grid.2x2.fill") }.tag(AppTab.tools)
-                tab(path: $router.mePath) { MeView() }
+                tab(.me, path: $router.mePath) { MeView() }
                     .tabItem { Label("Me", systemImage: "person.fill") }.tag(AppTab.me)
             }
             .tint(Brand.cyanInk)
@@ -61,11 +62,11 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             withAnimation(.easeOut(duration: 0.25)) { introSplash = false }
         }
-        .onAppear {
-            AnalyticsService.screen(router.tab.analyticsName, entryMethod: "bottom_nav", featureCategory: "general_navigation")
-        }
-        .onChange(of: router.tab) { tab in
-            AnalyticsService.screen(tab.analyticsName, entryMethod: "bottom_nav", featureCategory: "general_navigation")
+        // Screens behind the splash / onboarding / force-update are reported only once those are gone,
+        // so a cold start reads SplashScreen → (Onboarding…) → HomeScreen in the right order.
+        .task(id: "\(introSplash)-\(ads.splash)-\(prefs.onboarded)-\(remoteConfig.updateRequired)") {
+            guard !introSplash, !ads.splash, prefs.onboarded, !remoteConfig.updateRequired else { return }
+            AnalyticsService.openGate(entryMethod: "cold_launch")
         }
         .preferredColorScheme(prefs.colorScheme)
         .sheet(isPresented: $router.showPaywall) { PaywallView() }
@@ -98,9 +99,11 @@ struct RootView: View {
         }
     }
 
-    private func tab<Content: View>(path: Binding<NavigationPath>, @ViewBuilder root: () -> Content) -> some View {
+    private func tab<Content: View>(_ which: AppTab, path: Binding<NavigationPath>, @ViewBuilder root: () -> Content) -> some View {
         NavigationStack(path: path) {
             root()
+                // Root screen_view on first show, on tab switch and when the user comes back from a pushed screen.
+                .trackScreen(which.analyticsName, entryMethod: "bottom_nav")
                 .navigationDestination(for: Route.self) { route in destination(route) }
         }
         .safeAreaInset(edge: .bottom) { MiniPlayerBar() }
@@ -129,9 +132,7 @@ struct RootView: View {
             case .videos: CategoryFilesView(category: .videos)
             }
         }
-        .onAppear {
-            AnalyticsService.screen(route.analyticsName, entryMethod: "navigation")
-        }
+        .trackScreen(route.analyticsName, entryMethod: "navigation")
     }
 }
 
@@ -153,7 +154,6 @@ struct ForceUpdateView: View {
             }
             .padding(32)
         }
-        .onAppear { AnalyticsService.log(.forceUpdateShown, ["required": 1]) }
         .trackScreen(ScreenNames.forceUpdate, entryMethod: "forced")
     }
 }
@@ -253,25 +253,9 @@ struct OnboardingView: View {
                 AnalyticsService.click("notifications_allow", screen: ScreenNames.onboardingNotifications)
                 askingNotif = true
                 Task {
-                    AnalyticsService.permissionEvent(
-                        type: "notifications",
-                        status: "prompt_shown",
-                        screen: ScreenNames.onboardingNotifications,
-                        featureCategory: "onboarding",
-                        triggerSource: "onboarding_flow",
-                        requestAttempt: 1,
-                        popupType: "system_dialog"
-                    )
-                    let granted = await PushService.shared.requestPermission()
-                    AnalyticsService.permissionEvent(
-                        type: "notifications",
-                        status: granted ? "granted" : "denied",
-                        screen: ScreenNames.onboardingNotifications,
-                        featureCategory: "onboarding",
-                        triggerSource: "onboarding_flow",
-                        requestAttempt: 1,
-                        popupType: "system_dialog"
-                    )
+                    // PushService logs permission_event prompt_shown → granted / denied.
+                    await PushService.shared.requestPermission(
+                        screen: ScreenNames.onboardingNotifications, triggerSource: "onboarding_flow")
                     askingNotif = false
                     finishOnboarding(completionType: "completed_all_steps")
                 }
@@ -362,21 +346,8 @@ struct NotificationPermissionSheet: View {
                 AnalyticsService.click("notifications_allow", screen: ScreenNames.notifPrompt)
                 asking = true
                 Task {
-                    AnalyticsService.permissionEvent(
-                        type: "notifications",
-                        status: "prompt_shown",
-                        screen: ScreenNames.notifPrompt,
-                        featureCategory: "onboarding",
-                        triggerSource: "post_onboarding_prompt"
-                    )
-                    let granted = await PushService.shared.requestPermission()
-                    AnalyticsService.permissionEvent(
-                        type: "notifications",
-                        status: granted ? "granted" : "denied",
-                        screen: ScreenNames.notifPrompt,
-                        featureCategory: "onboarding",
-                        triggerSource: "post_onboarding_prompt"
-                    )
+                    await PushService.shared.requestPermission(
+                        screen: ScreenNames.notifPrompt, triggerSource: "post_onboarding_prompt")
                     asking = false
                     isPresented = false
                 }

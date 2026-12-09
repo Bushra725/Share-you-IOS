@@ -56,6 +56,8 @@ final class AuthService: NSObject, ObservableObject {
         guard let presenter = UIHelpers.topViewController() else { return }
         busy = true
         defer { busy = false }
+        AnalyticsService.featureStart(.account)
+        AnalyticsService.featureStep(.account, stepName: "google_sheet_opened")
         GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
         do {
             let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
@@ -64,12 +66,16 @@ final class AuthService: NSObject, ObservableObject {
                 return
             }
             let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString)
+            AnalyticsService.featureStep(.account, stepName: "google_account_selected")
             let res = try await Auth.auth().signIn(with: credential)
             AnalyticsService.log(res.additionalUserInfo?.isNewUser == true ? .signUp : .login, ["method": "google"])
         } catch let e as NSError where e.domain == kGIDSignInErrorDomain && e.code == GIDSignInError.canceled.rawValue {
             // user closed the sheet
+            AnalyticsService.featureComplete(.account, status: "cancelled", errorReason: "user_cancelled",
+                                             outputAction: "none", dataTypes: "account")
         } catch {
             self.error = error.localizedDescription
+            Self.trackFailure(error, method: "google")
         }
     }
 
@@ -79,13 +85,21 @@ final class AuthService: NSObject, ObservableObject {
         let nonce = Self.randomNonce()
         currentNonce = nonce
         request.requestedScopes = [.fullName, .email]
+        AnalyticsService.featureStart(.account)
+        AnalyticsService.featureStep(.account, stepName: "apple_sheet_opened")
         request.nonce = Self.sha256(nonce)
     }
 
     func handleApple(_ result: Result<ASAuthorization, Error>) async {
         switch result {
         case .failure(let e):
-            if (e as? ASAuthorizationError)?.code != .canceled { error = e.localizedDescription }
+            if (e as? ASAuthorizationError)?.code != .canceled {
+                error = e.localizedDescription
+                Self.trackFailure(e, method: "apple")
+            } else {
+                AnalyticsService.featureComplete(.account, status: "cancelled", errorReason: "user_cancelled",
+                                                 outputAction: "none", dataTypes: "account")
+            }
         case .success(let auth):
             guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8),
@@ -111,8 +125,17 @@ final class AuthService: NSObject, ObservableObject {
                 AnalyticsService.log(res.additionalUserInfo?.isNewUser == true ? .signUp : .login, ["method": "apple"])
             } catch {
                 self.error = error.localizedDescription
+                Self.trackFailure(error, method: "apple")
             }
         }
+    }
+
+    private static func trackFailure(_ error: Error, method: String) {
+        let ns = error as NSError
+        AnalyticsService.appError(category: "auth_error", code: "ERR_SIGN_IN_\(method.uppercased())_\(ns.code)",
+                                  message: ns.localizedDescription, feature: "account", isFatal: false)
+        AnalyticsService.featureComplete(.account, status: "failed", errorReason: "\(method)_\(ns.code)",
+                                         outputAction: "none", dataTypes: "account")
     }
 
     // MARK: - Sign out / delete (App Store guideline 5.1.1(v): in-app account deletion)

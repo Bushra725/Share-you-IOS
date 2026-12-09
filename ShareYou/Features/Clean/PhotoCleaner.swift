@@ -24,7 +24,7 @@ final class PhotoCleaner: ObservableObject {
     private var sizes: [String: Int64] = [:]
 
     func requestAccess() async {
-        status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        status = await PermissionTracker.photos(.readWrite, feature: "cleaner")
     }
 
     func size(of asset: PHAsset) -> Int64 {

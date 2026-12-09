@@ -128,7 +128,7 @@ tools/generate_xcodeproj.py  regenerates the .xcodeproj
   - notification taps open the matching screen (`route` in the data payload)
   - the permission prompt appears after the first finished transfer, never at launch
   - Push and `remote-notification` background mode are configured
-- [x] **Remote Config** with defaults for `force_update_version`, `ads_enabled`, `interstitial_cooldown_sec` and `interstitial_session_cap`
+- [x] **Remote Config** (fetch on launch, re-fetch on foreground, real-time updates): `force_update_version`, `ads_enabled`, `interstitial_ads_enabled`, `interstitial_cooldown_ms` (or `interstitial_cooldown_sec`), `interstitial_session_cap`, reminder keys. The interstitial cooldown has no in-app value and counts from the moment the previous ad is closed. Template: `Firebase/remoteconfig.template.json`
 - [x] **Authentication**:
   - Sign in with Apple, with a nonce and full name
   - Google Sign-In, with the URL scheme set to REVERSED_CLIENT_ID
@@ -195,3 +195,19 @@ tools/generate_xcodeproj.py  regenerates the .xcodeproj
 - A Share Extension, so "Share you" shows in the share sheet's top row (today it appears under "Copy to / Open in").
 - Unit tests for the wire protocol (`HostInfo` parse/encode, frame encoding) and for `Vault` encrypt/decrypt.
 - Live Activity for transfer progress on the Lock Screen.
+
+
+## Analytics (event sheet)
+
+Only the sheet events are ever sent: `screen_view`, `screen_exit`, `select_content`, `feature_start`,
+`feature_step_progress`, `feature_complete`, `permission_event`, `custom_ads`, `tutorial_begin`,
+`onboarding_step`, `tutorial_complete`, `view_promotion`, `begin_checkout`, `purchase`,
+`subscription_event`, `app_error`, plus the user properties `subscription_tier` and `is_paying_user`.
+`AnalyticsService.emit` refuses every other name, and older names used by feature code are translated
+to sheet events (or dropped when the same call site already logs the sheet event).
+first_open, session_start, app_update, notification_* and ad_impression stay automatic (never logged by hand).
+
+Feature categories: file_transfer, group_share, pc_share, converter, cleaner, safebox, player, files,
+account, premium (general_navigation / onboarding for other screens).
+
+Check in Xcode: Product › Scheme › Edit Scheme › Arguments › `-FIRDebugEnabled`, then Firebase › DebugView.

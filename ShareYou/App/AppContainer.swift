@@ -45,6 +45,7 @@ final class AppContainer: ObservableObject {
             ads.appBecameActive()
             store.refreshEntitlements()
             if started {
+                remoteConfig.refreshOnForeground()
                 LocalNotificationService.shared.cancelTransferWarning()
                 LocalNotificationService.shared.rescheduleReminders()
                 InAppMessagingService.onUIReady()

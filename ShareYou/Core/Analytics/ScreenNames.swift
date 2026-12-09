@@ -39,6 +39,7 @@ enum ScreenNames {
     static let safeboxResetPin = "SafeboxResetPinScreen"
     static let safeboxSettings = "SafeboxSettingsScreen"
     static let notifPrompt = "NotificationPromptScreen"
+    static let filePreview = "FilePreviewScreen"
 
     /// Map a short route / legacy id to the canonical `*Screen` name.
     static func resolve(_ raw: String) -> String {
@@ -90,16 +91,26 @@ enum ScreenNames {
     static func featureCategory(for screen: String) -> String {
         let s = resolve(screen)
         switch s {
-        case send, receive, transfer, group, connect, pc, history: return "file_transfer"
+        case send, receive, transfer, connect, localPicker, history: return "file_transfer"
+        case group: return "group_share"
+        case pc: return "pc_share"
         case converter, convertJob: return "converter"
         case clean: return "cleaner"
         case safebox, safeboxResetPin, safeboxSettings: return "safebox"
         case player, music, videos, videoPlayer, nowPlaying: return "player"
-        case files, category, browser, largeFiles, localPicker: return "files"
+        case files, category, browser, largeFiles: return "files"
         case premium: return "premium"
+        case account: return "account"
         case onboardingWelcome, onboardingNotifications, onboardingPermission, notifPrompt: return "onboarding"
         default: return "general_navigation"
         }
+    }
+
+    /// screen_class: the SwiftUI view that renders the screen (e.g. HomeScreen → HomeView).
+    static func screenClass(for screen: String) -> String {
+        let s = resolve(screen)
+        let base = s.hasSuffix("Screen") ? String(s.dropLast("Screen".count)) : s
+        return base + "View"
     }
 
     private static func pascalScreen(_ path: String) -> String {

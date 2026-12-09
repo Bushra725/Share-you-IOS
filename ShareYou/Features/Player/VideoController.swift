@@ -112,6 +112,10 @@ final class VideoController: NSObject, ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         OrientationLock.allowLandscape(false)
+        if AnalyticsService.isFeatureActive(.player) {
+            AnalyticsService.featureComplete(.player, status: "success", itemCount: max(1, index + 1),
+                                             outputAction: "video_played", dataTypes: "photos_videos")
+        }
         AdsManager.shared.tryShow(.videoExit)
     }
 }

@@ -40,7 +40,7 @@ enum Route: Hashable {
         case .category: return ScreenNames.category
         case .browser: return ScreenNames.browser
         case .largeFiles: return ScreenNames.largeFiles
-        case .music: return ScreenNames.music
+        case .music: return ScreenNames.player
         case .videos: return ScreenNames.videos
         }
     }

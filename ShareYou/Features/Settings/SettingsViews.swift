@@ -62,12 +62,14 @@ struct SettingsView: View {
             Section("Permissions") {
                 Button {
                     AnalyticsService.click("app_permissions", screen: "settings")
+                    AnalyticsService.permissionEvent(type: "all", status: "settings_redirect",
+                                                     triggerSource: "settings_button", popupType: "app_settings")
                     UIHelpers.openSettings()
                 } label: { Label("App permissions", systemImage: "hand.raised.fill") }
                 if push.authorization == .notDetermined {
                     Button {
                         AnalyticsService.click("enable_notifications", screen: "settings")
-                        Task { await push.requestPermission() }
+                        Task { await push.requestPermission(screen: ScreenNames.settings, triggerSource: "settings_toggle") }
                     } label: { Label("Turn on notifications", systemImage: "bell.badge") }
                 } else {
                     LabeledContent { Text(push.authorization == .authorized ? "On" : "Off") } label: { Label("Notifications", systemImage: "bell") }

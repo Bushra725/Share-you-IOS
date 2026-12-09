@@ -167,7 +167,7 @@ struct UnlockSheet: View {
             if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
             Button {
                 loading = true
-                ads.showRewarded(onReward: {
+                ads.showRewarded(placement: "unlock_\(ScreenNames.featureCategory(for: AnalyticsService.currentScreen))", onReward: {
                     onUnlocked()
                     dismiss()
                 }, onUnavailable: { message in
@@ -317,7 +317,18 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 /// QuickLook preview for images, video, audio, PDF, text, Office files, ZIP, etc.
-struct QuickLookView: UIViewControllerRepresentable {
+/// Reported as `FilePreviewScreen` (screen_view on open, screen_exit + back to the screen below on close).
+struct QuickLookView: View {
+    let urls: [URL]
+    var index: Int = 0
+
+    var body: some View {
+        QuickLookController(urls: urls, index: index)
+            .trackScreen(ScreenNames.filePreview, entryMethod: "file_tap")
+    }
+}
+
+struct QuickLookController: UIViewControllerRepresentable {
     let urls: [URL]
     var index: Int = 0
 
