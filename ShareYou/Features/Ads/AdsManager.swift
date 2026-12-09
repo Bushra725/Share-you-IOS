@@ -9,14 +9,21 @@ enum AdConfig {
     #if DEBUG || USE_TEST_ADS
     // https://developers.google.com/admob/ios/test-ads — Debug / test build only.
     static var banner: String { "ca-app-pub-3940256099942544/2435281174" }
+    static var banner2: String { "ca-app-pub-3940256099942544/2435281174" }
     static var interstitial: String { "ca-app-pub-3940256099942544/4411468910" }
+    static var interstitial2: String { "ca-app-pub-3940256099942544/4411468910" }
     static var rewarded: String { "ca-app-pub-3940256099942544/1712485313" }
+    static var rewardedInterstitial: String { "ca-app-pub-3940256099942544/5354046379" }
     static var appOpen: String { "ca-app-pub-3940256099942544/5575463023" }
     static var native: String { "ca-app-pub-3940256099942544/3986624511" }
     #else
+    // iOS AdMob app ~7637998540 — Banner/Interstitial 1 primary, 2 as fallback.
     static var banner: String { AppConfig.info("SYAdBannerID") }
+    static var banner2: String { AppConfig.info("SYAdBannerID2") }
     static var interstitial: String { AppConfig.info("SYAdInterstitialID") }
+    static var interstitial2: String { AppConfig.info("SYAdInterstitialID2") }
     static var rewarded: String { AppConfig.info("SYAdRewardedID") }
+    static var rewardedInterstitial: String { AppConfig.info("SYAdRewardedInterstitialID") }
     static var appOpen: String { AppConfig.info("SYAdAppOpenID") }
     static var native: String { AppConfig.info("SYAdNativeID") }
     #endif
@@ -277,7 +284,7 @@ final class AdsManager: NSObject, ObservableObject {
         guard !Self.didLogAdConfig else { return }
         Self.didLogAdConfig = true
         Log.d("AdConfig testUnits=\(AdConfig.usingGoogleTestUnits) banner=\(AdConfig.usable(AdConfig.banner)) interstitial=\(AdConfig.usable(AdConfig.interstitial)) rewarded=\(AdConfig.usable(AdConfig.rewarded)) appOpen=\(AdConfig.usable(AdConfig.appOpen)) native=\(AdConfig.usable(AdConfig.native))")
-        Log.d("AdConfig ids banner=\(AdConfig.banner) interstitial=\(AdConfig.interstitial) appOpen=\(AdConfig.appOpen) native=\(AdConfig.native) rewarded=\(AdConfig.rewarded)")
+        Log.d("AdConfig ids banner=\(AdConfig.banner) banner2=\(AdConfig.banner2) interstitial=\(AdConfig.interstitial) interstitial2=\(AdConfig.interstitial2) appOpen=\(AdConfig.appOpen) native=\(AdConfig.native) rewarded=\(AdConfig.rewarded) rewardedInterstitial=\(AdConfig.rewardedInterstitial)")
     }
 
     private var askingTracking = false
@@ -522,17 +529,24 @@ final class AdsManager: NSObject, ObservableObject {
     private func preloadInterstitialAsync() async {
         guard sdkReady, !adsOff, interstitial == nil, !loadingInterstitial, AdConfig.usable(AdConfig.interstitial) else { return }
         loadingInterstitial = true
-        Log.d("Interstitial loading unit=\(AdConfig.interstitial)")
-        do {
-            let ad = try await InterstitialAd.load(with: AdConfig.interstitial, request: Request())
-            Self.attachPaidTracking(ad, unitID: AdConfig.interstitial, format: "interstitial")
-            interstitial = ad
-            loadErrorCode = nil
-            Log.d("Interstitial loaded")
-            flushPending()
-        } catch {
-            Log.d("Interstitial failed: \(error.localizedDescription)")
-            loadErrorCode = (error as NSError).code == 1 ? "no_fill" : "load_error_\((error as NSError).code)"
+        let units = [AdConfig.interstitial, AdConfig.interstitial2]
+            .filter { AdConfig.usable($0) }
+            .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        for (index, unit) in units.enumerated() {
+            Log.d("Interstitial loading unit=\(unit) attempt=\(index + 1)/\(units.count)")
+            do {
+                let ad = try await InterstitialAd.load(with: unit, request: Request())
+                Self.attachPaidTracking(ad, unitID: unit, format: "interstitial")
+                interstitial = ad
+                loadErrorCode = nil
+                Log.d("Interstitial loaded unit=\(unit)")
+                flushPending()
+                loadingInterstitial = false
+                return
+            } catch {
+                Log.d("Interstitial failed unit=\(unit): \(error.localizedDescription)")
+                loadErrorCode = (error as NSError).code == 1 ? "no_fill" : "load_error_\((error as NSError).code)"
+            }
         }
         loadingInterstitial = false
     }

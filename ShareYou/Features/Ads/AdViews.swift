@@ -84,7 +84,17 @@ private struct BannerRepresentable: UIViewRepresentable {
         }
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             loaded = false
-            Log.d("Banner failed: \(error.localizedDescription)")
+            Log.d("Banner failed unit=\(bannerView.adUnitID ?? "?"): \(error.localizedDescription)")
+            // First failure: switch to Banner 2 when it differs from Banner 1.
+            if retryCount == 0,
+               AdConfig.usable(AdConfig.banner2),
+               AdConfig.banner2 != bannerView.adUnitID {
+                retryCount += 1
+                bannerView.adUnitID = AdConfig.banner2
+                Log.d("Banner fallback to unit=\(AdConfig.banner2)")
+                bannerView.load(Request())
+                return
+            }
             guard retryCount < 2 else { return }
             retryCount += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak bannerView] in

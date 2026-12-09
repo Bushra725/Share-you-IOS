@@ -9,12 +9,15 @@ Version: `1.0.0` (build `1`)
 | Item | Value |
 |---|---|
 | Support email | `hello@theoccess.com` |
-| AdMob App ID | `ca-app-pub-9297250663056879~7564359667` |
-| Banner | `.../6703538283` |
-| Interstitial | `.../2828205592` |
-| Rewarded | `.../2672292927` |
-| App Open | `.../2764293273` |
-| Native | `.../7000735969` |
+| AdMob App ID | `ca-app-pub-9297250663056879~7637998540` |
+| Banner 1 | `.../3058343877` |
+| Banner 2 | `.../3778644587` |
+| Interstitial 1 | `.../4803951640` |
+| Interstitial 2 | `.../2176507047` |
+| Rewarded | `.../1755116471` |
+| Rewarded interstitial | `.../2828524990` |
+| App Open | `.../5283297946` |
+| Native | `.../1152481245` |
 | Firebase | `yourmob-send-share-files` + `GoogleService-Info.plist` |
 | IAP product IDs | `zapshare_premium_monthly`, `zapshare_premium_yearly`, `zapshare_premium_lifetime` |
 | More Apps | https://apps.apple.com/us/developer/occess-studio-llc/id1767799636 |
@@ -67,7 +70,7 @@ For identifier `com.ol.your.mob.send.share.files`, enable:
 
 ### 5. AdMob
 
-IDs are already wired for Release. In AdMob console, confirm the iOS app uses App ID `~7564359667` and the five units above. Set up Privacy & messaging (UMP/GDPR).
+IDs are already wired for Release. In AdMob console, confirm the iOS app uses App ID `~7637998540` and the units above. Set up Privacy & messaging (UMP/GDPR).
 
 ## Build in Xcode (Mac)
 

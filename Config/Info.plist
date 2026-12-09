@@ -45,10 +45,16 @@
 	<string>$(MORE_APPS_URL)</string>
 	<key>SYAdBannerID</key>
 	<string>$(ADMOB_BANNER_ID)</string>
+	<key>SYAdBannerID2</key>
+	<string>$(ADMOB_BANNER_ID_2)</string>
 	<key>SYAdInterstitialID</key>
 	<string>$(ADMOB_INTERSTITIAL_ID)</string>
+	<key>SYAdInterstitialID2</key>
+	<string>$(ADMOB_INTERSTITIAL_ID_2)</string>
 	<key>SYAdRewardedID</key>
 	<string>$(ADMOB_REWARDED_ID)</string>
+	<key>SYAdRewardedInterstitialID</key>
+	<string>$(ADMOB_REWARDED_INTERSTITIAL_ID)</string>
 	<key>SYAdAppOpenID</key>
 	<string>$(ADMOB_APP_OPEN_ID)</string>
 	<key>SYAdNativeID</key>
